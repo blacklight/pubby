@@ -182,6 +182,31 @@ pub fn build_like_activity(
     })
 }
 
+/// Build a `Dislike` activity targeting a remote object.
+///
+/// Mirrors [`build_like_activity`]; used across the Threadiverse
+/// (Lemmy, PieFed, Friendica) for downvotes.
+pub fn build_dislike_activity(
+    actor_id: &str,
+    object_id: &str,
+    to: Option<Vec<String>>,
+    cc: Option<Vec<String>>,
+    activity_id: Option<&str>,
+    published: Option<&Value>,
+    context: Option<&Value>,
+) -> Value {
+    json!({
+        "@context": context.cloned().unwrap_or_else(ap_context),
+        "id": activity_id.map(String::from).unwrap_or_else(|| new_activity_id(actor_id)),
+        "type": "Dislike",
+        "actor": actor_id,
+        "published": format_published(published),
+        "object": object_id,
+        "to": to.unwrap_or_else(|| vec![AS_PUBLIC.to_string()]),
+        "cc": cc.unwrap_or_default(),
+    })
+}
+
 /// Build an `Announce` (boost) activity targeting a remote object.
 pub fn build_announce_activity(
     actor_id: &str,
@@ -199,6 +224,33 @@ pub fn build_announce_activity(
         "actor": actor_id,
         "published": format_published(published),
         "object": object_id,
+        "to": to.unwrap_or_else(|| vec![AS_PUBLIC.to_string()]),
+        "cc": cc.unwrap_or_default(),
+    })
+}
+
+/// Build an `Announce` activity wrapping a full inner object or
+/// activity — e.g. the FEP-1b12 group-federation form
+/// `Announce{Create{Page}}` — preserving the inner payload verbatim.
+///
+/// Same parameters as [`build_announce_activity`], with `object` in
+/// place of `object_id`.
+pub fn build_announce_activity_nested(
+    actor_id: &str,
+    object: &Value,
+    to: Option<Vec<String>>,
+    cc: Option<Vec<String>>,
+    activity_id: Option<&str>,
+    published: Option<&Value>,
+    context: Option<&Value>,
+) -> Value {
+    json!({
+        "@context": context.cloned().unwrap_or_else(ap_context),
+        "id": activity_id.map(String::from).unwrap_or_else(|| new_activity_id(actor_id)),
+        "type": "Announce",
+        "actor": actor_id,
+        "published": format_published(published),
+        "object": object,
         "to": to.unwrap_or_else(|| vec![AS_PUBLIC.to_string()]),
         "cc": cc.unwrap_or_default(),
     })
@@ -522,6 +574,28 @@ impl OutboxProcessor {
         )
     }
 
+    /// Build a `Dislike` activity targeting a remote object.
+    pub fn build_dislike_activity(
+        &self,
+        object_url: &str,
+        activity_id: Option<&str>,
+        published: Option<&Value>,
+    ) -> Value {
+        build_dislike_activity(
+            &self.actor_id,
+            object_url,
+            None,
+            Some(if self.followers_collection_url.is_empty() {
+                vec![]
+            } else {
+                vec![self.followers_collection_url.clone()]
+            }),
+            activity_id,
+            published,
+            None,
+        )
+    }
+
     /// Build an `Announce` (boost) activity targeting a remote object.
     pub fn build_announce_activity(
         &self,
@@ -538,6 +612,34 @@ impl OutboxProcessor {
             } else {
                 vec![self.followers_collection_url.clone()]
             }),
+            activity_id,
+            published,
+            None,
+        )
+    }
+
+    /// Build an `Announce` activity wrapping a full inner object or
+    /// activity (FEP-1b12 `Announce{Create{object}}`), preserving the
+    /// inner payload verbatim. `to` defaults to public; `cc` to the
+    /// actor's followers collection — pass explicit addressing for
+    /// Lemmy-shaped group federation.
+    pub fn build_announce_activity_nested(
+        &self,
+        object: &Value,
+        to: Option<Vec<String>>,
+        cc: Option<Vec<String>>,
+        activity_id: Option<&str>,
+        published: Option<&Value>,
+    ) -> Value {
+        build_announce_activity_nested(
+            &self.actor_id,
+            object,
+            to,
+            Some(cc.unwrap_or(if self.followers_collection_url.is_empty() {
+                vec![]
+            } else {
+                vec![self.followers_collection_url.clone()]
+            })),
             activity_id,
             published,
             None,

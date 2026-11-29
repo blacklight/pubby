@@ -8,6 +8,7 @@ from pubby._model import (
     Activity,
     ActivityType,
     Actor,
+    ActorConfig,
     DeliveryStatus,
     Follower,
     Interaction,
@@ -491,3 +492,128 @@ class TestFollower:
         d = follower.to_dict()
         rebuilt = Follower.build(d)
         assert rebuilt.target_actor_id == "https://blog.example.com/ap/actor"
+
+
+class TestAudience:
+    """`audience` parse/emit rules — canonical single-string output."""
+
+    def test_object_single_string_roundtrip(self):
+        obj = Object.build(
+            {
+                "id": "https://remote.example/posts/1",
+                "type": "Page",
+                "audience": "https://lemmy.example/c/selfhost",
+            }
+        )
+        assert obj.audience == ["https://lemmy.example/c/selfhost"]
+        # A single value re-emits as a plain string — never ["…"].
+        assert obj.to_dict()["audience"] == "https://lemmy.example/c/selfhost"
+
+    def test_object_list_and_id_forms(self):
+        obj = Object.build(
+            {
+                "id": "https://remote.example/posts/1",
+                "audience": [
+                    "https://a.example/c/one",
+                    {"id": "https://b.example/c/two"},
+                ],
+            }
+        )
+        assert obj.audience == ["https://a.example/c/one", "https://b.example/c/two"]
+        assert obj.to_dict()["audience"] == [
+            "https://a.example/c/one",
+            "https://b.example/c/two",
+        ]
+
+    def test_object_reference_object_form(self):
+        obj = Object.build(
+            {
+                "id": "https://remote.example/posts/1",
+                "audience": {"id": "https://a.example/c/one"},
+            }
+        )
+        assert obj.audience == ["https://a.example/c/one"]
+        assert obj.to_dict()["audience"] == "https://a.example/c/one"
+
+    def test_object_audience_omitted_when_empty(self):
+        assert "audience" not in Object(id="https://x.example/1").to_dict()
+
+    def test_object_constructor_normalizes(self):
+        obj = Object(id="https://x.example/1", audience="https://a.example/c/one")
+        assert obj.audience == ["https://a.example/c/one"]
+        assert obj.to_dict()["audience"] == "https://a.example/c/one"
+
+    def test_activity_audience_roundtrip(self):
+        act = Activity.build(
+            {
+                "id": "https://remote.example/activities/1",
+                "type": "Create",
+                "actor": "https://remote.example/users/a",
+                "audience": [{"id": "https://lemmy.example/c/selfhost"}],
+            }
+        )
+        assert act.audience == ["https://lemmy.example/c/selfhost"]
+        assert act.to_dict()["audience"] == "https://lemmy.example/c/selfhost"
+
+    def test_activity_audience_omitted_when_empty(self):
+        act = Activity(
+            id="https://x.example/1", type="Create", actor="https://x.example/u/a"
+        )
+        assert "audience" not in act.to_dict()
+
+
+class TestActorGroupFields:
+    """ActorConfig.attributed_to/discoverable and Actor.attributed_to."""
+
+    def test_actor_config_defaults(self):
+        cfg = ActorConfig(base_url="https://blog.example.com")
+        assert cfg.attributed_to is None
+        assert cfg.discoverable is True
+
+    def test_actor_config_from_dict(self):
+        cfg = ActorConfig.from_dict(
+            {
+                "base_url": "https://blog.example.com",
+                "attributed_to": "https://blog.example.com/ap/moderators",
+                "discoverable": False,
+            }
+        )
+        assert cfg.attributed_to == "https://blog.example.com/ap/moderators"
+        assert cfg.discoverable is False
+
+    def test_actor_attributed_to_roundtrip(self):
+        actor = Actor.build(
+            {
+                "id": "https://remote.example/c/test",
+                "type": "Group",
+                "attributedTo": "https://remote.example/c/test/moderators",
+            }
+        )
+        assert actor.attributed_to == "https://remote.example/c/test/moderators"
+        assert (
+            actor.to_dict()["attributedTo"]
+            == "https://remote.example/c/test/moderators"
+        )
+
+    def test_actor_attributed_to_reference_object(self):
+        actor = Actor.build(
+            {
+                "id": "https://remote.example/c/test",
+                "attributedTo": {"id": "https://remote.example/c/test/moderators"},
+            }
+        )
+        assert actor.attributed_to == "https://remote.example/c/test/moderators"
+
+    def test_actor_attributed_to_omitted_when_unset(self):
+        assert "attributedTo" not in Actor(id="https://x.example/u/a").to_dict()
+
+
+class TestDislikeEnum:
+    def test_activity_type(self):
+        assert ActivityType.DISLIKE.value == "Dislike"
+        assert ActivityType.from_raw("dislike") == ActivityType.DISLIKE
+
+    def test_interaction_type_mapping(self):
+        assert InteractionType.DISLIKE.value == "dislike"
+        assert InteractionType.from_activity_type("dislike") == InteractionType.DISLIKE
+        assert InteractionType.from_activity_type("Dislike") == InteractionType.DISLIKE

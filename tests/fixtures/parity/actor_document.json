@@ -1,0 +1,234 @@
+{
+  "kind": "actor_document",
+  "cases": [
+    {
+      "name": "group_attributed_to_and_discoverable",
+      "config": {
+        "base_url": "https://blog.example.com",
+        "username": "selfhost",
+        "type": "Group",
+        "attributed_to": "https://blog.example.com/ap/users/selfhost/collections/moderators",
+        "discoverable": false
+      },
+      "expected": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          {
+            "schema": "http://schema.org#",
+            "PropertyValue": "schema:PropertyValue",
+            "value": "schema:value",
+            "gts": "https://gotosocial.org/ns#",
+            "interactionPolicy": {
+              "@id": "gts:interactionPolicy",
+              "@type": "@id"
+            },
+            "canQuote": {
+              "@id": "gts:canQuote",
+              "@type": "@id"
+            },
+            "automaticApproval": {
+              "@id": "gts:automaticApproval",
+              "@type": "@id"
+            },
+            "manualApproval": {
+              "@id": "gts:manualApproval",
+              "@type": "@id"
+            }
+          }
+        ],
+        "id": "https://blog.example.com/ap/actor",
+        "type": "Group",
+        "preferredUsername": "selfhost",
+        "name": "selfhost",
+        "summary": "",
+        "inbox": "https://blog.example.com/ap/inbox",
+        "outbox": "https://blog.example.com/ap/outbox",
+        "followers": "https://blog.example.com/ap/followers",
+        "following": "https://blog.example.com/ap/following",
+        "url": "https://blog.example.com",
+        "manuallyApprovesFollowers": false,
+        "discoverable": false,
+        "publicKey": {
+          "id": "https://blog.example.com/ap/actor#main-key",
+          "owner": "https://blog.example.com/ap/actor",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "endpoints": {
+          "sharedInbox": "https://blog.example.com/ap/inbox"
+        },
+        "attributedTo": "https://blog.example.com/ap/users/selfhost/collections/moderators"
+      }
+    },
+    {
+      "name": "empty_attributed_to_omitted",
+      "config": {
+        "base_url": "https://blog.example.com",
+        "username": "selfhost",
+        "type": "Group",
+        "attributed_to": ""
+      },
+      "expected": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          {
+            "schema": "http://schema.org#",
+            "PropertyValue": "schema:PropertyValue",
+            "value": "schema:value",
+            "gts": "https://gotosocial.org/ns#",
+            "interactionPolicy": {
+              "@id": "gts:interactionPolicy",
+              "@type": "@id"
+            },
+            "canQuote": {
+              "@id": "gts:canQuote",
+              "@type": "@id"
+            },
+            "automaticApproval": {
+              "@id": "gts:automaticApproval",
+              "@type": "@id"
+            },
+            "manualApproval": {
+              "@id": "gts:manualApproval",
+              "@type": "@id"
+            }
+          }
+        ],
+        "id": "https://blog.example.com/ap/actor",
+        "type": "Group",
+        "preferredUsername": "selfhost",
+        "name": "selfhost",
+        "summary": "",
+        "inbox": "https://blog.example.com/ap/inbox",
+        "outbox": "https://blog.example.com/ap/outbox",
+        "followers": "https://blog.example.com/ap/followers",
+        "following": "https://blog.example.com/ap/following",
+        "url": "https://blog.example.com",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true,
+        "publicKey": {
+          "id": "https://blog.example.com/ap/actor#main-key",
+          "owner": "https://blog.example.com/ap/actor",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "endpoints": {
+          "sharedInbox": "https://blog.example.com/ap/inbox"
+        }
+      }
+    },
+    {
+      "name": "person_defaults",
+      "config": {
+        "base_url": "https://blog.example.com",
+        "username": "blog",
+        "name": "Test Blog"
+      },
+      "expected": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          {
+            "schema": "http://schema.org#",
+            "PropertyValue": "schema:PropertyValue",
+            "value": "schema:value",
+            "gts": "https://gotosocial.org/ns#",
+            "interactionPolicy": {
+              "@id": "gts:interactionPolicy",
+              "@type": "@id"
+            },
+            "canQuote": {
+              "@id": "gts:canQuote",
+              "@type": "@id"
+            },
+            "automaticApproval": {
+              "@id": "gts:automaticApproval",
+              "@type": "@id"
+            },
+            "manualApproval": {
+              "@id": "gts:manualApproval",
+              "@type": "@id"
+            }
+          }
+        ],
+        "id": "https://blog.example.com/ap/actor",
+        "type": "Person",
+        "preferredUsername": "blog",
+        "name": "Test Blog",
+        "summary": "",
+        "inbox": "https://blog.example.com/ap/inbox",
+        "outbox": "https://blog.example.com/ap/outbox",
+        "followers": "https://blog.example.com/ap/followers",
+        "following": "https://blog.example.com/ap/following",
+        "url": "https://blog.example.com",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true,
+        "publicKey": {
+          "id": "https://blog.example.com/ap/actor#main-key",
+          "owner": "https://blog.example.com/ap/actor",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "endpoints": {
+          "sharedInbox": "https://blog.example.com/ap/inbox"
+        }
+      }
+    },
+    {
+      "name": "non_string_attributed_to_omitted",
+      "config": {
+        "base_url": "https://blog.example.com",
+        "username": "selfhost",
+        "type": "Group",
+        "attributed_to": 123
+      },
+      "expected": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          {
+            "schema": "http://schema.org#",
+            "PropertyValue": "schema:PropertyValue",
+            "value": "schema:value",
+            "gts": "https://gotosocial.org/ns#",
+            "interactionPolicy": {
+              "@id": "gts:interactionPolicy",
+              "@type": "@id"
+            },
+            "canQuote": {
+              "@id": "gts:canQuote",
+              "@type": "@id"
+            },
+            "automaticApproval": {
+              "@id": "gts:automaticApproval",
+              "@type": "@id"
+            },
+            "manualApproval": {
+              "@id": "gts:manualApproval",
+              "@type": "@id"
+            }
+          }
+        ],
+        "id": "https://blog.example.com/ap/actor",
+        "type": "Group",
+        "preferredUsername": "selfhost",
+        "name": "selfhost",
+        "summary": "",
+        "inbox": "https://blog.example.com/ap/inbox",
+        "outbox": "https://blog.example.com/ap/outbox",
+        "followers": "https://blog.example.com/ap/followers",
+        "following": "https://blog.example.com/ap/following",
+        "url": "https://blog.example.com",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true,
+        "publicKey": {
+          "id": "https://blog.example.com/ap/actor#main-key",
+          "owner": "https://blog.example.com/ap/actor",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "endpoints": {
+          "sharedInbox": "https://blog.example.com/ap/inbox"
+        }
+      }
+    }
+  ]
+}

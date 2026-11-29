@@ -249,13 +249,22 @@ class InteractionsRenderer:
             reverse=True,
         )
         rendered = [self.render_interaction(i) for i in sorted_interactions]
-        counts = {"likes": 0, "boosts": 0, "replies": 0, "quotes": 0, "mentions": 0}
+        counts = {
+            "likes": 0,
+            "downvotes": 0,
+            "boosts": 0,
+            "replies": 0,
+            "quotes": 0,
+            "mentions": 0,
+        }
         for i in sorted_interactions:
             itype = getattr(i, "interaction_type", None)
             if itype is not None:
                 type_val = itype.value if hasattr(itype, "value") else str(itype)
                 if type_val == "like":
                     counts["likes"] += 1
+                elif type_val == "dislike":
+                    counts["downvotes"] += 1
                 elif type_val == "boost":
                     counts["boosts"] += 1
                 elif type_val == "reply":

@@ -135,8 +135,8 @@ and `build()` (← JSON-LD) round-trip methods.
 |-------|---------|
 | `ActorConfig` | Typed configuration for an ActivityPub actor (base URL, username, bio, type, attachments, `tag` entries, …). Accepts a plain `dict` via `from_dict()` for backwards compatibility. |
 | `Actor` | Full ActivityPub Actor document with public key, endpoints, and `to_dict()` serialization. |
-| `Object` | ActivityPub Object (Note, Article, Image, …). Supports `mediaType`, `contentMap`, `quoteControl`, `interactionPolicy`, and `duration`. `url` accepts `str` or a list of `Link` dicts; `attributedTo` accepts `str` or `list[str]` (federated media shapes such as `Audio`). |
-| `Activity` | ActivityPub Activity wrapper (Create, Follow, Like, …). |
+| `Object` | ActivityPub Object (Note, Article, Image, …). Supports `mediaType`, `contentMap`, `quoteControl`, `interactionPolicy`, and `duration`. `url` accepts `str` or a list of `Link` dicts; `attributedTo` accepts `str` or `list[str]` (federated media shapes such as `Audio`). `audience` accepts a URI string, URI list, or `{"id": …}` references and re-emits canonically — a single value as a plain string (the shape Lemmy expects for `Page.audience`), several as an array. |
+| `Activity` | ActivityPub Activity wrapper (Create, Follow, Like, …). Same `audience` parse/emit rules as `Object`. |
 | `Interaction` | Stored interaction from a remote actor — maps AP activities to a displayable format (analogous to a Webmention). |
 | `Follower` | Stored follower record (actor ID, inbox, shared inbox, cached actor data, plus `target_actor_id` identifying the local actor or followable object being followed). |
 | `FollowRequest` | Pending follow request awaiting approval (requester actor/inbox, `target_actor_id`, cached actor data, the raw `Follow` activity for verbatim `Accept`/`Reject` embedding, `requested_at`). |
@@ -145,10 +145,10 @@ and `build()` (← JSON-LD) round-trip methods.
 
 | Enum | Values |
 |------|--------|
-| `ActivityType` | `Create`, `Update`, `Delete`, `Follow`, `Undo`, `Accept`, `Reject`, `Like`, `Announce`, `QuoteRequest` |
+| `ActivityType` | `Create`, `Update`, `Delete`, `Follow`, `Undo`, `Accept`, `Reject`, `Like`, `Dislike`, `Announce`, `QuoteRequest` |
 | `ObjectType` | `Note`, `Article`, `Image`, `Video`, `Audio`, `Page`, `Event`, `Tombstone` |
 | `FollowPolicy` | `accept` (store + `Accept`), `manual` (store `FollowRequest`, no reply), `reject` (send `Reject`) |
-| `InteractionType` | `reply`, `like`, `boost`, `mention`, `quote` |
+| `InteractionType` | `reply`, `like`, `dislike`, `boost`, `mention`, `quote` |
 | `InteractionStatus` | `pending`, `confirmed`, `deleted` |
 | `DeliveryStatus` | `pending`, `delivered`, `failed` |
 
@@ -353,12 +353,19 @@ Follow       → _handle_follow      (per the `follow_policy` callback —
                                     subscriptions — and non-local
                                     targets are dropped without an
                                     Accept)
-Undo         → _handle_undo        (unfollow or undo like/boost; an
+Undo         → _handle_undo        (unfollow or undo like/dislike/boost; an
                                     Undo(Follow) also clears a pending
                                     follow request)
 Create       → _handle_create      (reply, quote, or mention)
 Like         → _handle_like        (store like interaction)
-Announce     → _handle_announce    (store boost interaction)
+Dislike      → _handle_dislike     (store dislike interaction — Threadiverse
+                                    downvote)
+Announce     → _handle_announce    (store boost interaction; a nested
+                                    Create targets the inner object —
+                                    FEP-1b12 — while any other nested
+                                    activity is unsigned by its claimed
+                                    actor and is never dispatched or
+                                    recorded)
 Delete       → _handle_delete      (soft-delete interaction; a Delete of the
                                     sender's own actor document also retracts
                                     the (remote, local) follow record)
@@ -402,13 +409,18 @@ Responsible for:
 
 1. **Building activities** — `build_create_activity()`,
    `build_update_activity()`, `build_delete_activity()`,
-   `build_like_activity()`, `build_announce_activity()`,
+   `build_like_activity()`, `build_dislike_activity()`,
+   `build_announce_activity()`, `build_announce_activity_nested()`,
    `build_undo_activity()`, `build_quote_request_activity()`.  These are
    thin wrappers around the module-level `build_like_activity()`,
-   `build_announce_activity()`, `build_delete_activity()`,
+   `build_dislike_activity()`, `build_announce_activity()`,
+   `build_announce_activity_nested()`, `build_delete_activity()`,
    `build_undo_activity()`, `build_update_activity()`, and
    `build_quote_request_activity()` helpers, which accept explicit
    `actor_id`, `to`/`cc`, `activity_id`, `published`, and `@context`.
+   `build_announce_activity_nested()` embeds a full inner object or
+   activity verbatim — the FEP-1b12 group-federation form
+   `Announce{Create{Page}}`.
    `build_update_activity()` takes a full object document, syncs its
    `to`/`cc` to the envelope's audience, and stamps `updated` on it.
    `build_quote_request_activity()` builds a FEP-044f `QuoteRequest`
@@ -829,6 +841,25 @@ pubby.__init__
 
 A feature-parity Rust port of the library, published to crates.io. It
 mirrors the layers above with the same ActivityPub wire semantics.
+
+Parity is enforced by shared JSON fixtures under `tests/fixtures/parity/`:
+`tests/python/test_parity.py` and `tests/rust/tests/parity.rs` iterate the
+same cases and compare canonical key-sorted JSON — with `@context`
+stripped, since both SDKs emit the same `AP_CONTEXT`. The fixture kinds
+cover model parse/emit round-trips, activity builders, activity→interaction
+type mapping, actor document generation from an `ActorConfig` (with the
+shared `test_key.pem`, so even the public key PEM must match), and inbound
+inbox processing — activities are fed through a real processor on file
+storage in both SDKs and the final stored interactions are compared. An
+`activity_vocabulary` fixture additionally pins the nested-Announce
+activity vocabulary (the full ActivityStreams activity list, which both
+SDKs duplicate) by classifying each type through the real inbox path, so
+the two implementations cannot drift. Every
+fixture `kind` and `builder` must be implemented in both harnesses; a case
+supported by only one suite fails CI. The Rust suite additionally reads a
+Python-written file-storage directory
+(`tests/rust/fixtures/python-filestorage/`) to prove byte-compatibility of
+the storage layer.
 
 ### Layer mapping
 

@@ -118,6 +118,36 @@ class TestRenderMultipleInteractions:
         assert "🔁 1" in html
         assert "⭐ 1" in html
 
+    def test_render_collection_counts_downvotes(self):
+        renderer = InteractionsRenderer()
+        interactions = [
+            _make_interaction(
+                InteractionType.LIKE, "", "Bob", "https://example.com/@bob"
+            ),
+            _make_interaction(
+                InteractionType.DISLIKE, "", "Dave", "https://example.com/@dave"
+            ),
+        ]
+
+        html = str(renderer.render_interactions(interactions))
+        assert "⭐ 1" in html
+        assert "👎 1" in html
+
+    def test_render_collection_hides_zero_downvotes(self):
+        """The downvote counter is hidden when no dislikes exist, so
+        hosts that never receive a Dislike do not show a permanent
+        ``👎 0``."""
+        renderer = InteractionsRenderer()
+        interactions = [
+            _make_interaction(
+                InteractionType.LIKE, "", "Bob", "https://example.com/@bob"
+            ),
+        ]
+
+        html = str(renderer.render_interactions(interactions))
+        assert "⭐ 1" in html
+        assert "👎" not in html
+
     def test_render_empty_collection(self):
         renderer = InteractionsRenderer()
         html = str(renderer.render_interactions([]))

@@ -1,0 +1,134 @@
+{
+  "kind": "build_activity",
+  "description": "build_announce_activity_nested \u2014 the inner payload is preserved verbatim; to/cc pass through exactly as given. The @context key is stripped before comparison.",
+  "cases": [
+    {
+      "name": "nested create lemmy-shaped",
+      "builder": "build_announce_activity_nested",
+      "args": {
+        "actor_id": "https://lemmy.example/c/selfhost",
+        "object": {
+          "id": "https://lemmy.example/activities/create/1",
+          "type": "Create",
+          "actor": "https://lemmy.example/u/poster",
+          "published": "2025-03-14T12:00:00+00:00",
+          "to": [
+            "https://lemmy.example/c/selfhost"
+          ],
+          "cc": [
+            "https://www.w3.org/ns/activitystreams#Public"
+          ],
+          "object": {
+            "id": "https://lemmy.example/post/1",
+            "type": "Page",
+            "name": "Hello",
+            "content": "<p>hi</p>",
+            "attributedTo": "https://lemmy.example/u/poster",
+            "audience": "https://lemmy.example/c/selfhost"
+          }
+        },
+        "activity_id": "https://lemmy.example/activities/announce/1",
+        "published": "2025-03-14T12:00:01+00:00"
+      },
+      "expected": {
+        "id": "https://lemmy.example/activities/announce/1",
+        "type": "Announce",
+        "actor": "https://lemmy.example/c/selfhost",
+        "published": "2025-03-14T12:00:01+00:00",
+        "object": {
+          "id": "https://lemmy.example/activities/create/1",
+          "type": "Create",
+          "actor": "https://lemmy.example/u/poster",
+          "published": "2025-03-14T12:00:00+00:00",
+          "to": [
+            "https://lemmy.example/c/selfhost"
+          ],
+          "cc": [
+            "https://www.w3.org/ns/activitystreams#Public"
+          ],
+          "object": {
+            "id": "https://lemmy.example/post/1",
+            "type": "Page",
+            "name": "Hello",
+            "content": "<p>hi</p>",
+            "attributedTo": "https://lemmy.example/u/poster",
+            "audience": "https://lemmy.example/c/selfhost"
+          }
+        },
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": []
+      }
+    },
+    {
+      "name": "explicit addressing verbatim",
+      "builder": "build_announce_activity_nested",
+      "args": {
+        "actor_id": "https://lemmy.example/c/selfhost",
+        "object": {
+          "id": "https://lemmy.example/activities/create/1",
+          "type": "Create",
+          "actor": "https://lemmy.example/u/poster",
+          "published": "2025-03-14T12:00:00+00:00",
+          "to": [
+            "https://lemmy.example/c/selfhost"
+          ],
+          "cc": [
+            "https://www.w3.org/ns/activitystreams#Public"
+          ],
+          "object": {
+            "id": "https://lemmy.example/post/1",
+            "type": "Page",
+            "name": "Hello",
+            "content": "<p>hi</p>",
+            "attributedTo": "https://lemmy.example/u/poster",
+            "audience": "https://lemmy.example/c/selfhost"
+          }
+        },
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://lemmy.example/c/selfhost/followers",
+          "https://lemmy.example/u/poster"
+        ],
+        "activity_id": "https://lemmy.example/activities/announce/2",
+        "published": "2025-03-14T12:00:02+00:00"
+      },
+      "expected": {
+        "id": "https://lemmy.example/activities/announce/2",
+        "type": "Announce",
+        "actor": "https://lemmy.example/c/selfhost",
+        "published": "2025-03-14T12:00:02+00:00",
+        "object": {
+          "id": "https://lemmy.example/activities/create/1",
+          "type": "Create",
+          "actor": "https://lemmy.example/u/poster",
+          "published": "2025-03-14T12:00:00+00:00",
+          "to": [
+            "https://lemmy.example/c/selfhost"
+          ],
+          "cc": [
+            "https://www.w3.org/ns/activitystreams#Public"
+          ],
+          "object": {
+            "id": "https://lemmy.example/post/1",
+            "type": "Page",
+            "name": "Hello",
+            "content": "<p>hi</p>",
+            "attributedTo": "https://lemmy.example/u/poster",
+            "audience": "https://lemmy.example/c/selfhost"
+          }
+        },
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://lemmy.example/c/selfhost/followers",
+          "https://lemmy.example/u/poster"
+        ]
+      }
+    }
+  ]
+}

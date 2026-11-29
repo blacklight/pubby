@@ -238,3 +238,27 @@ class TestWebFingerUrlResources:
         assert doc["preferredUsername"] == "bob"
 
         assert multi.actor_document("carol") is None
+
+
+class TestActorDocumentGroupFields:
+    def test_actor_document_group_fields(self, tmp_path):
+        """attributedTo + discoverable flow from ActorConfig to the document."""
+        cfg = ActorConfig(
+            base_url=BASE,
+            username="selfhost",
+            type="Group",
+            attributed_to=f"{BASE}/ap/users/selfhost/moderators",
+            discoverable=False,
+        )
+        h = _make_handler(FileActivityPubStorage(data_dir=tmp_path), cfg)
+        doc = h.get_actor_document()
+        assert doc["type"] == "Group"
+        assert doc["attributedTo"] == f"{BASE}/ap/users/selfhost/moderators"
+        assert doc["discoverable"] is False
+
+    def test_actor_document_defaults_unchanged(self, tmp_path):
+        """Without the new config fields the document is unchanged."""
+        h = _make_handler(FileActivityPubStorage(data_dir=tmp_path))
+        doc = h.get_actor_document()
+        assert doc["discoverable"] is True
+        assert "attributedTo" not in doc

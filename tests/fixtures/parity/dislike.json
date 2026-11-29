@@ -1,0 +1,56 @@
+{
+  "kind": "build_activity",
+  "description": "build_dislike_activity mirrors build_like_activity. The @context key is stripped before comparison.",
+  "cases": [
+    {
+      "name": "dislike defaults",
+      "builder": "build_dislike_activity",
+      "args": {
+        "actor_id": "https://blog.example.com/ap/actor",
+        "object_id": "https://lemmy.example/post/1",
+        "activity_id": "https://blog.example.com/activities/dislike-1",
+        "published": "2025-03-14T12:00:00+00:00"
+      },
+      "expected": {
+        "id": "https://blog.example.com/activities/dislike-1",
+        "type": "Dislike",
+        "actor": "https://blog.example.com/ap/actor",
+        "published": "2025-03-14T12:00:00+00:00",
+        "object": "https://lemmy.example/post/1",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": []
+      }
+    },
+    {
+      "name": "dislike explicit addressing",
+      "builder": "build_dislike_activity",
+      "args": {
+        "actor_id": "https://blog.example.com/ap/actor",
+        "object_id": "https://lemmy.example/post/2",
+        "to": [
+          "https://lemmy.example/c/selfhost"
+        ],
+        "cc": [
+          "https://blog.example.com/ap/followers"
+        ],
+        "activity_id": "https://blog.example.com/activities/dislike-2",
+        "published": "2025-03-14T12:00:03+00:00"
+      },
+      "expected": {
+        "id": "https://blog.example.com/activities/dislike-2",
+        "type": "Dislike",
+        "actor": "https://blog.example.com/ap/actor",
+        "published": "2025-03-14T12:00:03+00:00",
+        "object": "https://lemmy.example/post/2",
+        "to": [
+          "https://lemmy.example/c/selfhost"
+        ],
+        "cc": [
+          "https://blog.example.com/ap/followers"
+        ]
+      }
+    }
+  ]
+}

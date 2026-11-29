@@ -267,6 +267,35 @@ class TestInteractions:
         assert interactions[0].content == "<p>Great post!</p>"
         assert interactions[0].interaction_type == InteractionType.REPLY
 
+    def test_dislike_interaction_roundtrip(self, storage):
+        """A `dislike` interaction round-trips through file storage —
+        the kind is an additive string, no schema bump required."""
+        interaction = Interaction(
+            source_actor_id="https://lemmy.example/users/alice",
+            target_resource="https://blog.example.com/post/1",
+            interaction_type=InteractionType.DISLIKE,
+            status=InteractionStatus.CONFIRMED,
+        )
+
+        storage.store_interaction(interaction)
+        interactions = storage.get_interactions(
+            "https://blog.example.com/post/1",
+            interaction_type=InteractionType.DISLIKE,
+        )
+        assert len(interactions) == 1
+        assert interactions[0].interaction_type == InteractionType.DISLIKE
+        assert interactions[0].source_actor_id == "https://lemmy.example/users/alice"
+
+        storage.delete_interaction(
+            "https://lemmy.example/users/alice",
+            "https://blog.example.com/post/1",
+            InteractionType.DISLIKE,
+        )
+        assert not storage.get_interactions(
+            "https://blog.example.com/post/1",
+            interaction_type=InteractionType.DISLIKE,
+        )
+
     def test_get_interactions_by_type(self, storage):
         storage.store_interaction(
             Interaction(

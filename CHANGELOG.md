@@ -2,6 +2,73 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- **Threadiverse federation primitives** (FEP-1b12, both the Python and
+  the Rust SDK, kept in parity by new shared fixtures):
+
+  - `Object.audience` and `Activity.audience` — the ActivityStreams
+    `audience` property. String, list and `{"id": …}` reference forms
+    are accepted on input; emission is canonical: a single value is a
+    plain JSON string (the shape Lemmy expects for `Page.audience` —
+    a one-element array would be rejected there), several values an
+    array, no value no key.
+  - `ActorConfig.attributed_to` and `ActorConfig.discoverable` — the
+    actor document can now advertise an `attributedTo` moderators
+    collection (FEP-1b12 group actors) and control `discoverable`
+    instead of the previously hardcoded `true`. `Actor` also round-trips
+    `attributedTo` on parse/emit.
+  - `build_announce_activity_nested` — build an `Announce` wrapping a
+    full inner object or activity verbatim (the FEP-1b12 group-
+    federation form `Announce{Create{Page}}`).
+  - `Dislike` — first-class support mirroring `Like`: `Dislike` in
+    `ActivityType`/`InteractionType`, `build_dislike_activity`, inbox
+    handling (`_handle_dislike`/`handle_dislike`), `Undo{Dislike}`, and
+    a `downvotes` counter in the rendered interactions summary (only
+    shown when at least one dislike exists, so hosts that never
+    receive one don't gain a permanent `👎 0` in the summary line).
+  - Inbound `Announce` of a nested activity: `Announce{Create{…}}` now
+    stores the boost against the inner *object* instead of the wrapping
+    `Create` activity. Nested activities (`Update`, `Delete`, `Like`,
+    `Block`, … — matched against the full ActivityStreams activity
+    vocabulary, or anything carrying both `actor` and `object`) produce
+    no interaction and no callback — a nested activity is unsigned by
+    its claimed actor, so dispatching it would let the announcer
+    impersonate third parties; authority checks belong to the host.
+    Bare embedded objects keep the previous behavior even for types the
+    SDK does not enumerate (`Question`, `Document`, `Person`, …).
+
+- **Shared Rust/Python parity fixtures** under `tests/fixtures/parity/`,
+  iterated by both `tests/python/test_parity.py` and
+  `tests/rust/tests/parity.rs`; a case handled by only one harness fails
+  CI. The Python-written file-storage fixture read by the Rust suite now
+  also covers a `dislike` interaction.
+
+- `pubby.storage.adapters.db.upgrade_interaction_type(engine)` — adds
+  the `DISLIKE` label to the PostgreSQL `interaction_type` enum
+  (autocommit, idempotent, no-op on other dialects, skipped with a
+  warning when the enum type is absent — e.g. host-managed schemas —
+  or when the connecting role doesn't own it).
+  `init_db_storage(create_tables=True)` runs it automatically. The
+  PostgreSQL upgrade tests run in CI against a service container.
+
+### Upgrade notes
+
+- **PostgreSQL databases created before this release** need the
+  `interaction_type` enum upgrade before `dislike` interactions can be
+  stored — SQLAlchemy's `create_all` never alters an existing enum.
+  `init_db_storage(create_tables=True)` performs the upgrade
+  automatically; applications passing `create_tables=False` that manage
+  their own migrations must replicate
+  `ALTER TYPE interaction_type ADD VALUE IF NOT EXISTS 'DISLIKE'`
+  (or call `upgrade_interaction_type(engine)`) themselves. SQLite and
+  file storage are unaffected. When several workers boot concurrently
+  against the same database, each may run the idempotent `ALTER TYPE`
+  at startup — harmless, but it can queue briefly behind other lock
+  holders.
+
 ## 0.6.19
 
 ### Fixed

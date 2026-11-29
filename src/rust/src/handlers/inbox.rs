@@ -27,6 +27,50 @@ use crate::storage::ActivityPubStorage;
 use super::client::get_default_user_agent;
 use super::outbox::build_quote_authorization;
 
+/// Whether `raw` names an ActivityStreams activity type.  This is the
+/// full activity vocabulary, broader than the SDK's own [`ActivityType`]
+/// enum (it adds `Add`, `Remove`, `Block`, `Flag`, …).  `Question` is
+/// deliberately excluded: Mastodon uses it as the type of poll
+/// *objects*, so it must fall through to the bare-object path.
+/// Case-insensitive, mirroring the Python SDK. Keep in sync with
+/// `_ACTIVITY_TYPES` in `src/python/pubby/handlers/_inbox.py`.
+fn is_activity_type(raw: &str) -> bool {
+    const ACTIVITY_TYPES: &[&str] = &[
+        "Accept",
+        "Add",
+        "Announce",
+        "Arrive",
+        "Block",
+        "Create",
+        "Delete",
+        "Dislike",
+        "Flag",
+        "Follow",
+        "Ignore",
+        "Invite",
+        "Join",
+        "Leave",
+        "Like",
+        "Listen",
+        "Move",
+        "Offer",
+        "Read",
+        "Reject",
+        "Remove",
+        "TentativeAccept",
+        "TentativeReject",
+        "Travel",
+        "Undo",
+        "Update",
+        "View",
+        "QuoteRequest",
+    ];
+    let normalized = raw.trim();
+    ACTIVITY_TYPES
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(normalized))
+}
+
 /// Every key an actor document advertises: `publicKey` (object or array)
 /// followed by `additionalPublicKeys` (Misskey-style Ed25519 keys).
 fn advertised_keys(actor: &Value) -> Vec<&Value> {
@@ -589,6 +633,7 @@ impl InboxProcessor {
             ActivityType::Undo => self.handle_undo(&activity, activity_data),
             ActivityType::Create => self.handle_create(&activity, activity_data),
             ActivityType::Like => self.handle_like(&activity),
+            ActivityType::Dislike => self.handle_dislike(&activity),
             ActivityType::Announce => self.handle_announce(&activity),
             ActivityType::Delete => self.handle_delete(&activity),
             ActivityType::Update => self.handle_update(&activity),
@@ -811,7 +856,7 @@ impl InboxProcessor {
             let _ = self
                 .storage
                 .remove_follow_request(actor_id, &target_actor_id);
-        } else if matches!(inner_type, "Like" | "Announce") {
+        } else if matches!(inner_type, "Like" | "Dislike" | "Announce") {
             self.handle_undo_interaction(activity, inner)?;
         } else {
             log::info!("Ignoring Undo of type: {inner_type}");
@@ -819,7 +864,7 @@ impl InboxProcessor {
         Ok(None)
     }
 
-    /// Handle Undo of a Like or Announce.
+    /// Handle Undo of a Like, Dislike or Announce.
     fn handle_undo_interaction(
         &self,
         activity: &Activity,
@@ -829,6 +874,7 @@ impl InboxProcessor {
         let inner_type = inner.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let interaction_type = match inner_type {
             "Like" => InteractionType::Like,
+            "Dislike" => InteractionType::Dislike,
             "Announce" => InteractionType::Boost,
             _ => return Ok(()),
         };
@@ -1010,6 +1056,20 @@ impl InboxProcessor {
     }
 
     fn handle_like(&self, activity: &Activity) -> Result<Option<Value>> {
+        self.record_vote(activity, InteractionType::Like)
+    }
+
+    /// Handle an incoming `Dislike` — mirrors [`handle_like`](Self::handle_like).
+    fn handle_dislike(&self, activity: &Activity) -> Result<Option<Value>> {
+        self.record_vote(activity, InteractionType::Dislike)
+    }
+
+    /// Store a vote interaction (like/dislike) for `activity`.
+    fn record_vote(
+        &self,
+        activity: &Activity,
+        interaction_type: InteractionType,
+    ) -> Result<Option<Value>> {
         let target = match &activity.object {
             Value::String(s) => s.clone(),
             Value::Object(m) => m
@@ -1027,7 +1087,7 @@ impl InboxProcessor {
         let interaction = Interaction {
             source_actor_id: activity.actor.clone(),
             target_resource: target.clone(),
-            interaction_type: InteractionType::Like,
+            interaction_type,
             activity_id: activity.id.clone(),
             author_name,
             author_url,
@@ -1045,7 +1105,11 @@ impl InboxProcessor {
 
         if self.should_store_interaction(&target, false) {
             self.storage.store_interaction(&interaction)?;
-            log::info!("Stored like from {} on {target}", activity.actor);
+            log::info!(
+                "Stored {} from {} on {target}",
+                interaction_type.as_str(),
+                activity.actor
+            );
         }
         Ok(None)
     }
@@ -1053,11 +1117,51 @@ impl InboxProcessor {
     fn handle_announce(&self, activity: &Activity) -> Result<Option<Value>> {
         let target = match &activity.object {
             Value::String(s) => s.clone(),
-            Value::Object(m) => m
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            Value::Object(m) => {
+                // JSON-LD allows `type` to be a list; a non-string type
+                // is treated as unknown (bare-object path), mirroring
+                // the Python SDK. Trim so padded values match
+                // case-insensitively.
+                let inner_type = m.get("type").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if inner_type.eq_ignore_ascii_case("create") {
+                    // FEP-1b12 `Announce{Create{object}}` — the boost
+                    // targets the inner object, not the wrapping Create.
+                    match m.get("object") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Object(o)) => o
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        _ => String::new(),
+                    }
+                } else if is_activity_type(inner_type)
+                    || (!inner_type.is_empty()
+                        && m.contains_key("actor")
+                        && m.contains_key("object"))
+                {
+                    // Any other nested activity (`Update`, `Delete`,
+                    // `Like`, …): it is unsigned by its claimed actor, so
+                    // Pubby never dispatches or records it — authority
+                    // checks belong to the host.  Unknown types carrying
+                    // both `actor` and `object` have the shape of an
+                    // activity rather than a bare object, so they are
+                    // dropped too.
+                    log::debug!(
+                        "Ignoring Announce of nested {inner_type} activity from {}",
+                        activity.actor
+                    );
+                    return Ok(None);
+                } else {
+                    // Bare embedded object — target it directly.  Object
+                    // types the SDK does not enumerate (`Question`,
+                    // `Document`, `Person`, …) land here too.
+                    m.get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string()
+                }
+            }
             _ => String::new(),
         };
         if target.is_empty() {

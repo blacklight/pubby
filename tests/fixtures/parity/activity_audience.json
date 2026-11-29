@@ -1,0 +1,67 @@
+{
+  "kind": "activity_roundtrip",
+  "description": "Activity.audience parse/emit \u2014 same canonical rules as Object. The @context key is stripped before comparison in both harnesses.",
+  "cases": [
+    {
+      "name": "single audience",
+      "input": {
+        "id": "https://remote.example/activities/1",
+        "type": "Create",
+        "actor": "https://remote.example/users/alice",
+        "object": "https://remote.example/posts/1",
+        "audience": "https://lemmy.example/c/selfhost"
+      },
+      "expected": {
+        "id": "https://remote.example/activities/1",
+        "type": "Create",
+        "actor": "https://remote.example/users/alice",
+        "to": [],
+        "cc": [],
+        "object": "https://remote.example/posts/1",
+        "audience": "https://lemmy.example/c/selfhost"
+      }
+    },
+    {
+      "name": "multiple audiences",
+      "input": {
+        "id": "https://remote.example/activities/2",
+        "type": "Create",
+        "actor": "https://remote.example/users/alice",
+        "audience": [
+          "https://a.example/c/one",
+          {
+            "id": "https://b.example/c/two"
+          }
+        ]
+      },
+      "expected": {
+        "id": "https://remote.example/activities/2",
+        "type": "Create",
+        "actor": "https://remote.example/users/alice",
+        "to": [],
+        "cc": [],
+        "audience": [
+          "https://a.example/c/one",
+          "https://b.example/c/two"
+        ]
+      }
+    },
+    {
+      "name": "no audience",
+      "input": {
+        "id": "https://remote.example/activities/3",
+        "type": "Like",
+        "actor": "https://remote.example/users/alice",
+        "object": "https://remote.example/posts/1"
+      },
+      "expected": {
+        "id": "https://remote.example/activities/3",
+        "type": "Like",
+        "actor": "https://remote.example/users/alice",
+        "to": [],
+        "cc": [],
+        "object": "https://remote.example/posts/1"
+      }
+    }
+  ]
+}

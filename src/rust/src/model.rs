@@ -125,6 +125,7 @@ str_enum! {
         Accept = "Accept",
         Reject = "Reject",
         Like = "Like",
+        Dislike = "Dislike",
         Announce = "Announce",
         QuoteRequest = "QuoteRequest",
     }
@@ -151,6 +152,7 @@ pub enum InteractionType {
     /// Someone replied to a post.
         Reply = "reply",
         Like = "like",
+        Dislike = "dislike",
         Boost = "boost",
         #[default]
         Mention = "mention",
@@ -165,6 +167,7 @@ impl InteractionType {
         match activity_type.to_lowercase().as_str() {
             "create" => Some(InteractionType::Reply),
             "like" => Some(InteractionType::Like),
+            "dislike" => Some(InteractionType::Dislike),
             "announce" => Some(InteractionType::Boost),
             _ => None,
         }
@@ -315,6 +318,38 @@ fn get_map(data: &Value, key: &str) -> Map<String, Value> {
     match data.get(key) {
         Some(Value::Object(m)) => m.clone(),
         _ => Map::new(),
+    }
+}
+
+/// Parse an ActivityStreams `audience` value. Accepts a bare URI string,
+/// a list of URI strings or `{"id": …}` references, or a single
+/// reference object; unknown or empty shapes yield no entries.
+pub(crate) fn parse_audience(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+        Some(Value::Object(m)) => m
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .flat_map(|item| parse_audience(Some(item)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Emit an `audience` list in canonical form: exactly one value becomes
+/// a plain JSON string, several values an array. Lemmy deserializes
+/// `Page.audience` as a single `ObjectId`, so a one-element array would
+/// be rejected there.
+pub(crate) fn audience_json(audience: &[String]) -> Value {
+    if audience.len() == 1 {
+        json!(audience[0])
+    } else {
+        json!(audience)
     }
 }
 
@@ -496,6 +531,12 @@ pub struct ActorConfig {
     pub followers_path: Option<String>,
     /// Following collection path (default `/ap/following`).
     pub following_path: Option<String>,
+    /// `attributedTo` — typically the URL of a moderators collection for
+    /// group actors (FEP-1b12). Emitted on the actor document when set.
+    pub attributed_to: Option<String>,
+    /// `discoverable` flag on the actor document. Defaults to `true`,
+    /// matching the previously hardcoded behavior.
+    pub discoverable: bool,
 }
 
 impl ActorConfig {
@@ -522,6 +563,8 @@ impl ActorConfig {
             outbox_path: None,
             followers_path: None,
             following_path: None,
+            attributed_to: None,
+            discoverable: true,
         };
         cfg.normalize();
         cfg
@@ -533,6 +576,12 @@ impl ActorConfig {
         self.base_url = self.base_url.trim_end_matches('/').to_string();
         if self.name.is_none() {
             self.name = Some(self.username.clone());
+        }
+        // An empty `attributed_to` means "no moderators collection" —
+        // normalize it away so the key is omitted from the actor
+        // document, mirroring the Python SDK.
+        if self.attributed_to.as_deref() == Some("") {
+            self.attributed_to = None;
         }
     }
 
@@ -587,6 +636,11 @@ impl ActorConfig {
                 .get("following_path")
                 .and_then(|v| v.as_str())
                 .map(String::from),
+            attributed_to: data
+                .get("attributed_to")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            discoverable: get_bool(data, "discoverable", true),
         };
         cfg.normalize();
         Ok(cfg)
@@ -624,6 +678,9 @@ pub struct Actor {
     pub moved_to: Option<String>,
     /// `alsoKnownAs` actor URLs.
     pub also_known_as: Vec<String>,
+    /// `attributedTo` — for group actors (FEP-1b12), the URL of the
+    /// moderators collection. Emitted on the actor document when set.
+    pub attributed_to: Option<String>,
 }
 
 impl Default for Actor {
@@ -651,6 +708,7 @@ impl Default for Actor {
             featured: None,
             moved_to: None,
             also_known_as: Vec::new(),
+            attributed_to: None,
         }
     }
 }
@@ -716,6 +774,11 @@ impl Actor {
         if !self.also_known_as.is_empty() {
             doc["alsoKnownAs"] = json!(self.also_known_as);
         }
+        if let Some(a) = &self.attributed_to {
+            if !a.is_empty() {
+                doc["attributedTo"] = json!(a);
+            }
+        }
         doc
     }
 
@@ -765,6 +828,15 @@ impl Actor {
             featured: get_str(data, "featured").map(String::from),
             moved_to: get_str(data, "movedTo").map(String::from),
             also_known_as: str_list(data.get("alsoKnownAs")),
+            attributed_to: match data.get("attributedTo") {
+                Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                Some(Value::Object(m)) => m
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+                _ => None,
+            },
         }
     }
 }
@@ -807,6 +879,10 @@ pub struct Object {
     pub shares: Option<Value>,
     /// Same as `replies`, for `quotes`.
     pub quotes: Option<Value>,
+    /// ActivityStreams `audience` — the group/community URIs the object
+    /// is scoped to (FEP-1b12). Normalized to a list of URI strings;
+    /// emitted as a single string when exactly one value is present.
+    pub audience: Vec<String>,
 }
 
 impl Default for Object {
@@ -837,6 +913,7 @@ impl Default for Object {
             likes: None,
             shares: None,
             quotes: None,
+            audience: Vec::new(),
         }
     }
 }
@@ -923,6 +1000,9 @@ impl Object {
         if let Some(v) = &self.quotes {
             doc["quotes"] = v.clone();
         }
+        if !self.audience.is_empty() {
+            doc["audience"] = audience_json(&self.audience);
+        }
         doc
     }
 
@@ -966,6 +1046,7 @@ impl Object {
             likes: data.get("likes").cloned(),
             shares: data.get("shares").cloned(),
             quotes: data.get("quotes").cloned(),
+            audience: parse_audience(data.get("audience")),
         }
     }
 }
@@ -981,6 +1062,9 @@ pub struct Activity {
     pub cc: Vec<String>,
     pub published: Option<DateTime<Utc>>,
     pub signature: Option<Value>,
+    /// ActivityStreams `audience` — same parse/emit rules as
+    /// [`Object::audience`].
+    pub audience: Vec<String>,
 }
 
 impl Activity {
@@ -1002,6 +1086,9 @@ impl Activity {
         }
         if let Some(s) = &self.signature {
             doc["signature"] = s.clone();
+        }
+        if !self.audience.is_empty() {
+            doc["audience"] = audience_json(&self.audience);
         }
         doc
     }
@@ -1029,6 +1116,7 @@ impl Activity {
             cc: str_list(data.get("cc")),
             published: data.get("published").and_then(parse_dt),
             signature: data.get("signature").cloned(),
+            audience: parse_audience(data.get("audience")),
         }
     }
 }
@@ -1262,6 +1350,103 @@ mod tests {
     fn dt_to_iso_omits_zero_fraction() {
         let dt = parse_dt(&json!("2024-01-02T03:04:05Z")).unwrap();
         assert_eq!(dt_to_iso(&dt), "2024-01-02T03:04:05+00:00");
+    }
+
+    #[test]
+    fn object_audience_roundtrip_single_string() {
+        let obj = Object::from_json(&json!({
+            "id": "https://remote.example/posts/1",
+            "type": "Page",
+            "audience": "https://lemmy.example/c/selfhost",
+        }));
+        assert_eq!(obj.audience, vec!["https://lemmy.example/c/selfhost"]);
+        // A single value re-emits as a plain string — never ["…"].
+        assert_eq!(
+            obj.to_json()["audience"],
+            json!("https://lemmy.example/c/selfhost")
+        );
+    }
+
+    #[test]
+    fn object_audience_roundtrip_list_and_id_forms() {
+        let obj = Object::from_json(&json!({
+            "id": "https://remote.example/posts/1",
+            "audience": ["https://a.example/c/one", {"id": "https://b.example/c/two"}],
+        }));
+        assert_eq!(
+            obj.audience,
+            vec!["https://a.example/c/one", "https://b.example/c/two"]
+        );
+        assert_eq!(
+            obj.to_json()["audience"],
+            json!(["https://a.example/c/one", "https://b.example/c/two"])
+        );
+
+        let obj = Object::from_json(&json!({
+            "id": "https://remote.example/posts/1",
+            "audience": {"id": "https://a.example/c/one"},
+        }));
+        assert_eq!(obj.audience, vec!["https://a.example/c/one"]);
+    }
+
+    #[test]
+    fn object_audience_omitted_when_empty() {
+        let obj = Object::new("https://remote.example/posts/1");
+        assert!(obj.to_json().get("audience").is_none());
+    }
+
+    #[test]
+    fn activity_audience_roundtrip() {
+        let act = Activity::from_json(&json!({
+            "id": "https://remote.example/activities/1",
+            "type": "Create",
+            "actor": "https://remote.example/users/a",
+            "audience": [{"id": "https://lemmy.example/c/selfhost"}],
+        }));
+        assert_eq!(act.audience, vec!["https://lemmy.example/c/selfhost"]);
+        assert_eq!(
+            act.to_json()["audience"],
+            json!("https://lemmy.example/c/selfhost")
+        );
+
+        let act = Activity::from_json(&json!({
+            "id": "https://remote.example/activities/2",
+            "type": "Create",
+            "actor": "https://remote.example/users/a",
+        }));
+        assert!(act.audience.is_empty());
+        assert!(act.to_json().get("audience").is_none());
+    }
+
+    #[test]
+    fn actor_attributed_to_roundtrip() {
+        let actor = Actor::from_json(&json!({
+            "id": "https://remote.example/c/test",
+            "type": "Group",
+            "attributedTo": "https://remote.example/c/test/moderators",
+        }));
+        assert_eq!(
+            actor.attributed_to.as_deref(),
+            Some("https://remote.example/c/test/moderators")
+        );
+        assert_eq!(
+            actor.to_json()["attributedTo"],
+            json!("https://remote.example/c/test/moderators")
+        );
+
+        // Reference-object form resolves to its id.
+        let actor = Actor::from_json(&json!({
+            "id": "https://remote.example/c/test",
+            "attributedTo": {"id": "https://remote.example/c/test/moderators"},
+        }));
+        assert_eq!(
+            actor.attributed_to.as_deref(),
+            Some("https://remote.example/c/test/moderators")
+        );
+
+        // Absent — key omitted.
+        let actor = Actor::new("https://remote.example/users/a");
+        assert!(actor.to_json().get("attributedTo").is_none());
     }
 
     #[test]

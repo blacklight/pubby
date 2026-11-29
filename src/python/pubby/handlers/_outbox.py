@@ -275,6 +275,100 @@ def build_announce_activity(
     }
 
 
+def build_dislike_activity(
+    actor_id: str,
+    object_id: str,
+    *,
+    to: list[str] | None = None,
+    cc: list[str] | None = None,
+    activity_id: str | None = None,
+    published: datetime | str | None = None,
+    context: Any = AP_CONTEXT,
+) -> dict:
+    """
+    Build a Dislike activity targeting a remote object.
+
+    Mirrors :func:`build_like_activity`; used across the Threadiverse
+    (Lemmy, PieFed, Friendica) for downvotes.
+
+    :param actor_id: The actor ID (URL) performing the Dislike.
+    :param object_id: The URL of the object being disliked.
+    :param to: Optional explicit ``to`` recipients. Defaults to public.
+    :param cc: Optional explicit ``cc`` recipients. Defaults to empty.
+    :param activity_id: Optional explicit activity ID. If not provided, a
+        new unique ID is generated under ``actor_id``.
+    :param published: Optional publication timestamp. A ``datetime`` is
+        converted with ``.isoformat()``; a ``str`` is used as-is;
+        ``None`` defaults to the current UTC time.
+    :param context: Optional JSON-LD ``@context`` value. Defaults to
+        ``AP_CONTEXT``.
+    :return: The activity as a JSON-LD dictionary.
+    """
+    if to is None:
+        to = [AS_PUBLIC]
+    if cc is None:
+        cc = []
+
+    return {
+        "@context": context,
+        "id": activity_id or _new_activity_id(actor_id),
+        "type": "Dislike",
+        "actor": actor_id,
+        "published": _format_published(published),
+        "object": object_id,
+        "to": to,
+        "cc": cc,
+    }
+
+
+def build_announce_activity_nested(
+    actor_id: str,
+    object: dict,
+    *,
+    to: list[str] | None = None,
+    cc: list[str] | None = None,
+    activity_id: str | None = None,
+    published: datetime | str | None = None,
+    context: Any = AP_CONTEXT,
+) -> dict:
+    """
+    Build an Announce activity wrapping a full inner object or activity —
+    e.g. the FEP-1b12 group-federation form ``Announce{Create{Page}}`` —
+    preserving the inner payload verbatim.
+
+    Same parameters as :func:`build_announce_activity`, with ``object``
+    in place of ``object_id``.
+
+    :param actor_id: The actor ID (URL) performing the Announce.
+    :param object: The inner object or activity as a JSON-LD dictionary.
+    :param to: Optional explicit ``to`` recipients. Defaults to public.
+    :param cc: Optional explicit ``cc`` recipients. Defaults to empty.
+    :param activity_id: Optional explicit activity ID. If not provided, a
+        new unique ID is generated under ``actor_id``.
+    :param published: Optional publication timestamp. A ``datetime`` is
+        converted with ``.isoformat()``; a ``str`` is used as-is;
+        ``None`` defaults to the current UTC time.
+    :param context: Optional JSON-LD ``@context`` value. Defaults to
+        ``AP_CONTEXT``.
+    :return: The activity as a JSON-LD dictionary.
+    """
+    if to is None:
+        to = [AS_PUBLIC]
+    if cc is None:
+        cc = []
+
+    return {
+        "@context": context,
+        "id": activity_id or _new_activity_id(actor_id),
+        "type": "Announce",
+        "actor": actor_id,
+        "published": _format_published(published),
+        "object": object,
+        "to": to,
+        "cc": cc,
+    }
+
+
 def build_undo_activity(
     inner_activity: dict,
     actor_id: str,
@@ -739,6 +833,30 @@ class OutboxProcessor:
             published=published,
         )
 
+    def build_dislike_activity(
+        self,
+        object_url: str,
+        *,
+        activity_id: str | None = None,
+        published: datetime | str | None = None,
+    ) -> dict:
+        """
+        Build a Dislike activity targeting a remote object.
+
+        :param object_url: The URL of the object being disliked.
+        :param activity_id: Optional explicit activity ID. If not provided,
+            a new unique ID is generated.
+        :param published: Optional publication timestamp. Defaults to now.
+        :return: The activity as a JSON-LD dictionary.
+        """
+        return build_dislike_activity(
+            actor_id=self.actor_id,
+            object_id=object_url,
+            cc=[self.followers_collection_url] if self.followers_collection_url else [],
+            activity_id=activity_id,
+            published=published,
+        )
+
     def build_announce_activity(
         self,
         object_url: str,
@@ -759,6 +877,44 @@ class OutboxProcessor:
             actor_id=self.actor_id,
             object_id=object_url,
             cc=[self.followers_collection_url] if self.followers_collection_url else [],
+            activity_id=activity_id,
+            published=published,
+        )
+
+    def build_announce_activity_nested(
+        self,
+        object: dict,
+        *,
+        to: list[str] | None = None,
+        cc: list[str] | None = None,
+        activity_id: str | None = None,
+        published: datetime | str | None = None,
+    ) -> dict:
+        """
+        Build an Announce activity wrapping a full inner object or
+        activity (FEP-1b12 ``Announce{Create{object}}``), preserving the
+        inner payload verbatim.  ``to`` defaults to public; ``cc`` to the
+        actor's followers collection — pass explicit addressing for
+        Lemmy-shaped group federation.
+
+        :param object: The inner object or activity as a JSON-LD dict.
+        :param to: Optional explicit ``to`` recipients. Defaults to public.
+        :param cc: Optional explicit ``cc`` recipients. Defaults to the
+            followers collection.
+        :param activity_id: Optional explicit activity ID. If not provided,
+            a new unique ID is generated.
+        :param published: Optional publication timestamp. Defaults to now.
+        :return: The activity as a JSON-LD dictionary.
+        """
+        if cc is None:
+            cc = (
+                [self.followers_collection_url] if self.followers_collection_url else []
+            )
+        return build_announce_activity_nested(
+            actor_id=self.actor_id,
+            object=object,
+            to=to,
+            cc=cc,
             activity_id=activity_id,
             published=published,
         )

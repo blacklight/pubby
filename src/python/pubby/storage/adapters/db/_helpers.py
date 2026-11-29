@@ -1,3 +1,4 @@
+import logging
 import threading
 from typing import Mapping
 
@@ -12,6 +13,8 @@ from ._model import (
     DbInteraction,
 )
 from ._storage import DbActivityPubStorage
+
+logger = logging.getLogger(__name__)
 
 # Mapping from async SQLAlchemy drivers to their synchronous equivalents.
 DEFAULT_ASYNC_DRIVER_MAP: Mapping[str, str] = {
@@ -58,6 +61,81 @@ def to_sync_url(url: str, driver_map: Mapping[str, str] | None = None) -> str:
         )
 
     return url
+
+
+def _is_insufficient_privilege(exc: sa.exc.DBAPIError) -> bool:
+    """Whether a DBAPI error is Postgres ``insufficient_privilege``
+    (SQLSTATE 42501).  psycopg2 exposes ``pgcode``, psycopg3
+    ``sqlstate``."""
+    orig = getattr(exc, "orig", None)
+    return "42501" in (
+        getattr(orig, "pgcode", None),
+        getattr(orig, "sqlstate", None),
+    )
+
+
+def upgrade_interaction_type(engine: sa.Engine) -> bool:
+    """
+    Add the ``DISLIKE`` label to the Postgres ``interaction_type`` enum.
+
+    SQLAlchemy's ``Enum(InteractionType)`` creates a native Postgres enum
+    whose labels are the member *names* (``REPLY``, ``LIKE``, ``BOOST``,
+    ``MENTION``, ``QUOTE``), and ``create_all`` never alters an existing
+    type — so a database created before ``Dislike`` support rejects the
+    new interaction kind.  This helper runs
+    ``ALTER TYPE interaction_type ADD VALUE IF NOT EXISTS 'DISLIKE'`` on
+    an ``AUTOCOMMIT`` connection, which is valid on every supported
+    Postgres version (it sidesteps both the pre-12 in-transaction error
+    and the commit-before-use rule), and is a no-op on other dialects
+    (SQLite stores the enum as plain text).
+
+    Hosts that pass ``create_tables=False`` to :func:`init_db_storage`
+    and manage their own migrations must run this upgrade themselves (or
+    replicate the ``ALTER TYPE`` in their migration chain) before storing
+    ``dislike`` interactions.
+
+    If the ``interaction_type`` enum does not exist on this database —
+    for example a host-managed schema that stores interactions as plain
+    ``VARCHAR``, or a non-default ``search_path`` — the upgrade is
+    skipped with a warning instead of raising, so startup is not broken
+    by a schema this helper does not own.  The same applies when the
+    enum exists but the connecting role does not own it
+    (``insufficient_privilege``): the ``ALTER TYPE`` is skipped with a
+    warning rather than breaking startup.
+
+    :param engine: SQLAlchemy engine.
+    :return: ``True`` when the upgrade ran (Postgres with the enum type
+        present), ``False`` otherwise.
+    """
+    if engine.dialect.name != "postgresql":
+        return False
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        type_exists = conn.execute(
+            sa.text("SELECT to_regtype('interaction_type') IS NOT NULL")
+        ).scalar()
+        if not type_exists:
+            logger.warning(
+                "Postgres enum type interaction_type not found — skipping "
+                "the DISLIKE label upgrade. Host-managed schemas that store "
+                "interactions without the native enum do not need it."
+            )
+            return False
+        try:
+            conn.execute(
+                sa.text("ALTER TYPE interaction_type ADD VALUE IF NOT EXISTS 'DISLIKE'")
+            )
+        except sa.exc.DBAPIError as exc:
+            if _is_insufficient_privilege(exc):
+                logger.warning(
+                    "Permission denied altering the interaction_type enum — "
+                    "skipping the DISLIKE label upgrade. The connecting role "
+                    "does not own the type; run the ALTER TYPE as the type "
+                    "owner before storing dislike interactions."
+                )
+                return False
+            raise
+    logger.info("Postgres interaction_type enum upgraded with DISLIKE label")
+    return True
 
 
 def init_db_storage(
@@ -130,6 +208,7 @@ def init_db_storage(
 
     if create_tables:
         Base.metadata.create_all(engine)
+        upgrade_interaction_type(engine)
     return DbActivityPubStorage(
         engine=engine,
         follower_model=DefaultDbFollower,

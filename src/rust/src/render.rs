@@ -380,12 +380,20 @@ impl InteractionsRenderer {
             .map(|i| MjValue::from_safe_string(self.render_interaction(i, None)))
             .collect();
         let mut counts = serde_json::Map::new();
-        for k in ["likes", "boosts", "replies", "quotes", "mentions"] {
+        for k in [
+            "likes",
+            "downvotes",
+            "boosts",
+            "replies",
+            "quotes",
+            "mentions",
+        ] {
             counts.insert(k.into(), serde_json::json!(0));
         }
         for i in &sorted {
             let key = match i.interaction_type {
                 InteractionType::Like => "likes",
+                InteractionType::Dislike => "downvotes",
                 InteractionType::Boost => "boosts",
                 InteractionType::Reply => "replies",
                 InteractionType::Quote => "quotes",

@@ -175,6 +175,7 @@
   {% if counts is defined %}
   <div class="ap-interactions-summary">
     <span>⭐ {{ counts.likes }}</span>
+    {% if counts.downvotes %}<span>👎 {{ counts.downvotes }}</span>{% endif %}
     <span>🔁 {{ counts.boosts }}</span>
     <span>💬 {{ counts.replies }}</span>
     <span>🗣️ {{ counts.quotes }}</span>

@@ -4,6 +4,7 @@ from ._helpers import (
     init_db_storage,
     reset_db_storage,
     to_sync_url,
+    upgrade_interaction_type,
 )
 from ._model import (
     DbActivity,
@@ -28,4 +29,5 @@ __all__ = [
     "init_db_storage",
     "reset_db_storage",
     "to_sync_url",
+    "upgrade_interaction_type",
 ]

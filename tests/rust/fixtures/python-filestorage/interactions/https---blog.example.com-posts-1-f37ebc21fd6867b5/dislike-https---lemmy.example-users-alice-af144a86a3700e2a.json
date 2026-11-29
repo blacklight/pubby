@@ -1,0 +1,17 @@
+{
+  "source_actor_id": "https://lemmy.example/users/alice",
+  "target_resource": "https://blog.example.com/posts/1",
+  "interaction_type": "dislike",
+  "activity_id": "https://lemmy.example/activities/dislike-1",
+  "object_id": "",
+  "content": "",
+  "author_name": "",
+  "author_url": "",
+  "author_photo": "",
+  "published": null,
+  "status": "confirmed",
+  "metadata": {},
+  "created_at": null,
+  "updated_at": null,
+  "mentioned_actors": []
+}

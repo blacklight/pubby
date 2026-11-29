@@ -26,7 +26,7 @@ db = ["sqlalchemy"]
 fastapi = ["fastapi", "uvicorn"]
 flask = ["flask"]
 tornado = ["tornado"]
-test = ["pytest", "pytest-cov", "sqlalchemy", "flask", "fastapi", "httpx", "tornado", "bump-my-version"]
+test = ["pytest", "pytest-cov", "sqlalchemy", "psycopg2-binary", "flask", "fastapi", "httpx", "tornado", "bump-my-version"]
 dev = ["pre-commit", "black", "flake8"]
 
 [project.urls]

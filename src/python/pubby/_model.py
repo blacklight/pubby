@@ -17,6 +17,7 @@ class ActivityType(str, Enum):
     ACCEPT = "Accept"
     REJECT = "Reject"
     LIKE = "Like"
+    DISLIKE = "Dislike"
     ANNOUNCE = "Announce"
     QUOTE_REQUEST = "QuoteRequest"
 
@@ -55,6 +56,7 @@ class InteractionType(str, Enum):
 
     REPLY = "reply"
     LIKE = "like"
+    DISLIKE = "dislike"
     BOOST = "boost"
     MENTION = "mention"
     QUOTE = "quote"
@@ -64,6 +66,7 @@ class InteractionType(str, Enum):
         mapping = {
             "create": cls.REPLY,
             "like": cls.LIKE,
+            "dislike": cls.DISLIKE,
             "announce": cls.BOOST,
         }
         result = mapping.get(activity_type.lower())
@@ -173,6 +176,36 @@ def _parse_dt(value: object) -> datetime | None:
     return dt
 
 
+def _normalize_audience(value: Any) -> list[str]:
+    """Normalize an ActivityStreams ``audience`` value to a list of URIs.
+
+    Accepts a bare URI string, a list of URI strings or ``{"id": …}``
+    references, or a single reference object; unknown or empty shapes
+    yield no entries.
+    """
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, dict):
+        ref = value.get("id")
+        return [ref] if isinstance(ref, str) and ref else []
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            out.extend(_normalize_audience(item))
+        return out
+    return []
+
+
+def _emit_audience(audience: list[str]) -> Any:
+    """Emit an ``audience`` list in canonical form: exactly one value
+    becomes a plain JSON string, several values an array.  Lemmy
+    deserializes ``Page.audience`` as a single object ID, so a
+    one-element array would be rejected there."""
+    if len(audience) == 1:
+        return audience[0]
+    return list(audience)
+
+
 # The ActivityStreams Public collection — objects addressed to this URI
 # (in ``to`` or ``cc``) are considered publicly visible.
 AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
@@ -214,6 +247,11 @@ class ActorConfig:
     :param url: Human-readable profile URL.  When set, the actor's ``url``
         field uses this instead of *base_url*.  Useful for Mastodon profile-link
         verification (the ``url`` must differ from the attachment link).
+    :param attributed_to: ``attributedTo`` — typically the URL of the
+        moderators collection for group actors (FEP-1b12).  Emitted on the
+        actor document when set.
+    :param discoverable: ``discoverable`` flag on the actor document.
+        Defaults to ``True``, matching the previously hardcoded behavior.
     """
 
     base_url: str
@@ -236,11 +274,19 @@ class ActorConfig:
     outbox_path: str | None = None
     followers_path: str | None = None
     following_path: str | None = None
+    attributed_to: str | None = None
+    discoverable: bool = True
 
     def __post_init__(self) -> None:
         self.base_url = self.base_url.rstrip("/")
         if self.name is None:
             self.name = self.username
+        # An empty or non-string ``attributed_to`` means "no moderators
+        # collection" — normalize it away so the key is omitted from
+        # the actor document, mirroring the Rust SDK (whose
+        # ``as_str()`` drops non-string values).
+        if not isinstance(self.attributed_to, str) or not self.attributed_to:
+            self.attributed_to = None
 
     @classmethod
     def from_dict(cls, d: dict) -> "ActorConfig":
@@ -266,6 +312,12 @@ class ActorConfig:
             outbox_path=d.get("outbox_path"),
             followers_path=d.get("followers_path"),
             following_path=d.get("following_path"),
+            attributed_to=d.get("attributed_to"),
+            # Strictly bools only — a truthy string like "false" must not
+            # silently enable discovery.  Mirrors Rust's `get_bool`.
+            discoverable=(
+                d["discoverable"] if isinstance(d.get("discoverable"), bool) else True
+            ),
         )
 
 
@@ -297,6 +349,7 @@ class Actor:
     featured: str | None = None
     moved_to: str | None = None
     also_known_as: list[str] = field(default_factory=list)
+    attributed_to: str | None = None
 
     def to_dict(self) -> dict:
         """Return the ActivityPub JSON-LD representation."""
@@ -343,6 +396,8 @@ class Actor:
             doc["movedTo"] = self.moved_to
         if self.also_known_as:
             doc["alsoKnownAs"] = self.also_known_as
+        if self.attributed_to:
+            doc["attributedTo"] = self.attributed_to
 
         return doc
 
@@ -360,6 +415,12 @@ class Actor:
         image = data.get("image")
         if isinstance(image, str):
             image = {"type": "Image", "url": image}
+
+        attributed_to = data.get("attributedTo")
+        if isinstance(attributed_to, dict):
+            attributed_to = attributed_to.get("id")
+        if not isinstance(attributed_to, str) or not attributed_to:
+            attributed_to = None
 
         return cls(
             id=data.get("id", ""),
@@ -384,6 +445,7 @@ class Actor:
             featured=data.get("featured"),
             moved_to=data.get("movedTo"),
             also_known_as=data.get("alsoKnownAs") or [],
+            attributed_to=attributed_to,
         )
 
 
@@ -403,6 +465,11 @@ class Object:
     ``OrderedCollection`` reference (e.g. ``{"id": ..., "type":
     "OrderedCollection", "totalItems": n, "first": ...}``) so remote
     servers can discover this object's interactions.
+
+    ``audience`` accepts a URI string, a list of URI strings or
+    ``{"id": …}`` references; it is normalized to a list of URI strings
+    and emitted as a single plain string when exactly one value is
+    present (the form Lemmy expects for ``Page.audience``).
     """
 
     id: str
@@ -430,6 +497,13 @@ class Object:
     likes: dict | str | None = None
     shares: dict | str | None = None
     quotes: dict | str | None = None
+    # Annotated with the accepted input forms (bare URI string, list of
+    # URI strings or ``{"id": …}`` references, or a single reference
+    # object); ``__post_init__`` always normalizes it to a ``list[str]``.
+    audience: str | list[str] | dict | None = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.audience = _normalize_audience(self.audience)
 
     def to_dict(self) -> dict:
         """Return the ActivityPub JSON-LD representation."""
@@ -483,6 +557,8 @@ class Object:
             doc["shares"] = self.shares
         if self.quotes is not None:
             doc["quotes"] = self.quotes
+        if self.audience:
+            doc["audience"] = _emit_audience(self.audience)
 
         return doc
 
@@ -526,6 +602,7 @@ class Object:
             likes=data.get("likes"),
             shares=data.get("shares"),
             quotes=data.get("quotes"),
+            audience=data.get("audience"),
         )
 
 
@@ -543,6 +620,13 @@ class Activity:
     cc: list[str] = field(default_factory=list)
     published: datetime | None = None
     signature: dict | None = None
+    # Annotated with the accepted input forms (bare URI string, list of
+    # URI strings or ``{"id": …}`` references, or a single reference
+    # object); ``__post_init__`` always normalizes it to a ``list[str]``.
+    audience: str | list[str] | dict | None = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.audience = _normalize_audience(self.audience)
 
     def to_dict(self) -> dict:
         """Return the ActivityPub JSON-LD representation."""
@@ -565,6 +649,8 @@ class Activity:
             doc["published"] = self.published.isoformat()
         if self.signature:
             doc["signature"] = self.signature
+        if self.audience:
+            doc["audience"] = _emit_audience(self.audience)
 
         return doc
 
@@ -587,6 +673,7 @@ class Activity:
             cc=cc,
             published=_parse_dt(data.get("published")),
             signature=data.get("signature"),
+            audience=data.get("audience"),
         )
 
 

@@ -56,6 +56,51 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Activity types that may not legitimately be embedded in an
+# ``Announce``.  A nested activity is unsigned by its claimed actor, so
+# it is never dispatched or recorded — only ``Create`` is meaningful
+# (FEP-1b12), and only as a wrapper whose inner object is the boost
+# target.  This is the full ActivityStreams activity vocabulary, which
+# is broader than the SDK's own ``ActivityType`` enum (it adds ``Add``,
+# ``Remove``, ``Block``, ``Flag``, …).  ``Question`` is deliberately
+# excluded: Mastodon uses it as the type of poll *objects*, so it must
+# fall through to the bare-object path.  Lowercase keys — matching is
+# case-insensitive, mirroring the Rust SDK.  Keep in sync with
+# ``is_activity_type`` in ``src/rust/src/handlers/inbox.rs``.
+_ACTIVITY_TYPES = frozenset(
+    t.lower()
+    for t in (
+        "Accept",
+        "Add",
+        "Announce",
+        "Arrive",
+        "Block",
+        "Create",
+        "Delete",
+        "Dislike",
+        "Flag",
+        "Follow",
+        "Ignore",
+        "Invite",
+        "Join",
+        "Leave",
+        "Like",
+        "Listen",
+        "Move",
+        "Offer",
+        "Read",
+        "Reject",
+        "Remove",
+        "TentativeAccept",
+        "TentativeReject",
+        "Travel",
+        "Undo",
+        "Update",
+        "View",
+        "QuoteRequest",
+    )
+)
+
 
 def _advertised_keys(actor: dict) -> list[dict]:
     """
@@ -487,6 +532,7 @@ class InboxProcessor:
             ActivityType.UNDO: self._handle_undo,
             ActivityType.CREATE: self._handle_create,
             ActivityType.LIKE: self._handle_like,
+            ActivityType.DISLIKE: self._handle_dislike,
             ActivityType.ANNOUNCE: self._handle_announce,
             ActivityType.DELETE: self._handle_delete,
             ActivityType.UPDATE: self._handle_update,
@@ -710,7 +756,7 @@ class InboxProcessor:
             self._invalidate_cached_documents(_cache.followers_key())
             # A withdrawn request may still be awaiting approval.
             self.storage.remove_follow_request(actor_id, target_actor_id)
-        elif inner_type in ("Like", "Announce") and isinstance(inner, dict):
+        elif inner_type in ("Like", "Dislike", "Announce") and isinstance(inner, dict):
             self._handle_undo_interaction(activity, inner)
         else:
             logger.info("Ignoring Undo of type: %s", inner_type)
@@ -718,13 +764,15 @@ class InboxProcessor:
         return None
 
     def _handle_undo_interaction(self, activity: Activity, inner: dict) -> None:
-        """Handle Undo of a Like or Announce."""
+        """Handle Undo of a Like, Dislike or Announce."""
         actor_id = activity.actor
         inner_type = inner.get("type", "")
 
         # Determine interaction type
         if inner_type == "Like":
             interaction_type = InteractionType.LIKE
+        elif inner_type == "Dislike":
+            interaction_type = InteractionType.DISLIKE
         elif inner_type == "Announce":
             interaction_type = InteractionType.BOOST
         else:
@@ -887,6 +935,19 @@ class InboxProcessor:
 
     def _handle_like(self, activity: Activity, _: dict) -> Optional[dict]:
         """Handle an incoming Like activity."""
+        return self._record_vote(activity, InteractionType.LIKE, "like")
+
+    def _handle_dislike(self, activity: Activity, _: dict) -> Optional[dict]:
+        """Handle an incoming Dislike activity — mirrors ``_handle_like``."""
+        return self._record_vote(activity, InteractionType.DISLIKE, "dislike")
+
+    def _record_vote(
+        self,
+        activity: Activity,
+        interaction_type: InteractionType,
+        label: str,
+    ) -> Optional[dict]:
+        """Store a vote interaction (like/dislike) for ``activity``."""
         obj = activity.object
         target = (
             obj
@@ -915,7 +976,7 @@ class InboxProcessor:
         interaction = Interaction(
             source_actor_id=activity.actor,
             target_resource=target,
-            interaction_type=InteractionType.LIKE,
+            interaction_type=interaction_type,
             activity_id=activity.id,
             author_name=author_name,
             author_url=author_url,
@@ -931,10 +992,13 @@ class InboxProcessor:
 
         if self._should_store_interaction(target):
             self.storage.store_interaction(interaction)
-            logger.info("Stored like from %s on %s", activity.actor, target)
+            logger.info("Stored %s from %s on %s", label, activity.actor, target)
         else:
             logger.debug(
-                "Skipped storing like from %s on %s (non-local)", activity.actor, target
+                "Skipped storing %s from %s on %s (non-local)",
+                label,
+                activity.actor,
+                target,
             )
 
         return None
@@ -942,11 +1006,47 @@ class InboxProcessor:
     def _handle_announce(self, activity: Activity, _: dict) -> Optional[dict]:
         """Handle an incoming Announce (boost) activity."""
         obj = activity.object
-        target = (
-            obj
-            if isinstance(obj, str)
-            else obj.get("id", "") if isinstance(obj, dict) else ""
-        )
+        target = ""
+        if isinstance(obj, str):
+            target = obj
+        elif isinstance(obj, dict):
+            # JSON-LD allows ``type`` to be a list; a non-string type is
+            # treated as unknown (bare-object path), mirroring the Rust
+            # SDK.  Strip so padded values match case-insensitively.
+            raw_type = obj.get("type")
+            inner_type = raw_type.strip().lower() if isinstance(raw_type, str) else ""
+            if inner_type == "create":
+                # FEP-1b12 ``Announce{Create{object}}`` — the boost targets
+                # the inner object, not the wrapping Create.
+                inner_obj = obj.get("object")
+                if isinstance(inner_obj, str):
+                    target = inner_obj
+                elif isinstance(inner_obj, dict):
+                    inner_id = inner_obj.get("id")
+                    target = inner_id if isinstance(inner_id, str) else ""
+            elif inner_type in _ACTIVITY_TYPES or (
+                inner_type and "actor" in obj and "object" in obj
+            ):
+                # Any other nested activity (``Update``, ``Delete``,
+                # ``Like``, …): it is unsigned by its claimed actor, so
+                # Pubby never dispatches or records it — authority checks
+                # belong to the host.  Unknown types carrying both
+                # ``actor`` and ``object`` have the shape of an activity
+                # rather than a bare object, so they are dropped too.
+                logger.debug(
+                    "Ignoring Announce of nested %s activity from %s",
+                    obj.get("type"),
+                    activity.actor,
+                )
+                return None
+            else:
+                # Bare embedded object — target it directly.  Object
+                # types the SDK does not enumerate (``Question``,
+                # ``Document``, ``Person``, …) land here too.  A
+                # non-string ``id`` is treated as absent, mirroring the
+                # Rust SDK.
+                inner_id = obj.get("id")
+                target = inner_id if isinstance(inner_id, str) else ""
 
         if not target:
             return None

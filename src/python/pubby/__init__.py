@@ -59,7 +59,9 @@ from .handlers import ActivityPubHandler, MultiActorHandler
 from .handlers._discovery import build_host_meta, build_host_meta_xrd
 from .handlers._outbox import (
     build_announce_activity,
+    build_announce_activity_nested,
     build_delete_activity,
+    build_dislike_activity,
     build_like_activity,
     build_quote_authorization,
     build_quote_request_activity,
@@ -99,11 +101,13 @@ __all__ = [
     "allow_public_quotes",
     "AttributionMismatch",
     "build_announce_activity",
+    "build_announce_activity_nested",
     "build_delete_activity",
     "build_follow_response",
     "build_hashtag_tags",
     "build_host_meta",
     "build_host_meta_xrd",
+    "build_dislike_activity",
     "build_like_activity",
     "build_quote_authorization",
     "build_quote_request_activity",

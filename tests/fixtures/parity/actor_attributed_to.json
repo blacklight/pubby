@@ -1,0 +1,76 @@
+{
+  "kind": "actor_roundtrip",
+  "description": "Actor.attributed_to parse/emit. The @context key is stripped before comparison in both harnesses.",
+  "cases": [
+    {
+      "name": "group actor with attributedTo string",
+      "input": {
+        "id": "https://lemmy.example/c/selfhost",
+        "type": "Group",
+        "preferredUsername": "selfhost",
+        "attributedTo": "https://lemmy.example/c/selfhost/moderators"
+      },
+      "expected": {
+        "id": "https://lemmy.example/c/selfhost",
+        "type": "Group",
+        "preferredUsername": "selfhost",
+        "name": "",
+        "summary": "",
+        "inbox": "",
+        "outbox": "",
+        "followers": "",
+        "following": "",
+        "url": "https://lemmy.example/c/selfhost",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true,
+        "attributedTo": "https://lemmy.example/c/selfhost/moderators"
+      }
+    },
+    {
+      "name": "attributedTo reference object",
+      "input": {
+        "id": "https://lemmy.example/c/test",
+        "type": "Group",
+        "attributedTo": {
+          "id": "https://lemmy.example/c/test/moderators"
+        }
+      },
+      "expected": {
+        "id": "https://lemmy.example/c/test",
+        "type": "Group",
+        "preferredUsername": "",
+        "name": "",
+        "summary": "",
+        "inbox": "",
+        "outbox": "",
+        "followers": "",
+        "following": "",
+        "url": "https://lemmy.example/c/test",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true,
+        "attributedTo": "https://lemmy.example/c/test/moderators"
+      }
+    },
+    {
+      "name": "no attributedTo",
+      "input": {
+        "id": "https://remote.example/users/alice",
+        "type": "Person"
+      },
+      "expected": {
+        "id": "https://remote.example/users/alice",
+        "type": "Person",
+        "preferredUsername": "",
+        "name": "",
+        "summary": "",
+        "inbox": "",
+        "outbox": "",
+        "followers": "",
+        "following": "",
+        "url": "https://remote.example/users/alice",
+        "manuallyApprovesFollowers": false,
+        "discoverable": true
+      }
+    }
+  ]
+}

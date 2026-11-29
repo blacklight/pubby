@@ -1,0 +1,60 @@
+{
+  "kind": "activity_vocabulary",
+  "cases": [
+    {
+      "name": "activity_types_dropped_bare_objects_boosted",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "types": [
+        "Accept",
+        "Add",
+        "Announce",
+        "Arrive",
+        "Block",
+        "Create",
+        "Delete",
+        "Dislike",
+        "Flag",
+        "Follow",
+        "Ignore",
+        "Invite",
+        "Join",
+        "Leave",
+        "Like",
+        "Listen",
+        "Move",
+        "Offer",
+        "Read",
+        "Reject",
+        "Remove",
+        "TentativeAccept",
+        "TentativeReject",
+        "Travel",
+        "Undo",
+        "Update",
+        "View",
+        "QuoteRequest",
+        "Document",
+        "Group",
+        "Note",
+        "Page",
+        "Person",
+        "Question"
+      ],
+      "expected": [
+        "Document",
+        "Group",
+        "Note",
+        "Page",
+        "Person",
+        "Question"
+      ]
+    }
+  ]
+}

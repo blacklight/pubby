@@ -180,6 +180,11 @@ pub struct ActivityPubHandler {
     pub actor_moved_to: Option<String>,
     /// `alsoKnownAs` actor URLs from the actor config.
     pub actor_also_known_as: Vec<String>,
+    /// `attributedTo` URL from the actor config (moderators collection
+    /// for group actors, FEP-1b12).
+    pub actor_attributed_to: Option<String>,
+    /// `discoverable` flag from the actor config.
+    pub actor_discoverable: bool,
     /// The full actor document ID.
     pub actor_id: String,
     /// Inbox URL.
@@ -249,6 +254,8 @@ impl ActivityPubHandler {
         let actor_featured = actor_config.featured.clone();
         let actor_moved_to = actor_config.moved_to.clone();
         let actor_also_known_as = actor_config.also_known_as.clone();
+        let actor_attributed_to = actor_config.attributed_to.clone();
+        let actor_discoverable = actor_config.discoverable;
 
         let actor_id = format!("{base_url}{actor_path}");
         let url_for = |path: &Option<String>, default: &str| {
@@ -367,6 +374,8 @@ impl ActivityPubHandler {
             actor_featured,
             actor_moved_to,
             actor_also_known_as,
+            actor_attributed_to,
+            actor_discoverable,
             actor_id,
             inbox_url,
             outbox_url,
@@ -506,7 +515,7 @@ impl ActivityPubHandler {
             },
             public_key_pem: self.public_key_pem.clone(),
             manually_approves_followers: self.manually_approves,
-            discoverable: true,
+            discoverable: self.actor_discoverable,
             url: self.actor_url.clone(),
             endpoints: [("sharedInbox".to_string(), json!(self.shared_inbox_url))]
                 .into_iter()
@@ -517,6 +526,7 @@ impl ActivityPubHandler {
             featured: self.actor_featured.clone(),
             moved_to: self.actor_moved_to.clone(),
             also_known_as: self.actor_also_known_as.clone(),
+            attributed_to: self.actor_attributed_to.clone(),
         };
         actor.to_json()
     }

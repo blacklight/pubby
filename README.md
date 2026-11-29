@@ -33,6 +33,7 @@
 - [Key Management](#key-management)
 - [Custom Storage](#custom-storage)
   - [Async Database URLs](#async-database-urls)
+    - [PostgreSQL enum upgrades](#postgresql-enum-upgrades)
   - [File-based Storage](#file-based-storage)
   - [Multi-actor Support](#multi-actor-support)
     - [Upgrading from single-actor deployments](#upgrading-from-single-actor-deployments)
@@ -632,6 +633,37 @@ from pubby.storage.adapters.db import to_sync_url
 to_sync_url("sqlite+aiosqlite:////tmp/pubby.db")  # "sqlite:////tmp/pubby.db"
 ```
 
+#### PostgreSQL enum upgrades
+
+> **Scope.** This section applies only to the **Python SDK's bundled
+> SQLAlchemy storage adapter** (`init_db_storage`). It is irrelevant if
+> you use file storage, the Rust SDK (whose database adapter stores
+> `interaction_type` as plain `TEXT`), or your own storage
+> implementation of the `ActivityPubStorage` interface — none of those
+> use a native enum, so `dislike` needs no migration there.
+
+On PostgreSQL the `interaction_type` column is a native enum whose labels
+are the `InteractionType` member names (`REPLY`, `LIKE`, …), and
+`create_all` never alters an existing type — so a database created before
+`Dislike` support (pubby < 0.7) rejects `dislike` interactions.
+`init_db_storage(create_tables=True)` upgrades the enum automatically by
+running `upgrade_interaction_type(engine)` after `create_all`. If you pass
+`create_tables=False` and manage your own migrations, replicate the upgrade
+in your migration chain or call the helper yourself once:
+
+```python
+from pubby.storage.adapters.db import upgrade_interaction_type
+
+upgrade_interaction_type(engine)  # ALTER TYPE ... ADD VALUE IF NOT EXISTS 'DISLIKE'
+```
+
+The helper is idempotent, uses an autocommit connection (valid on every
+supported PostgreSQL version), and is a no-op on other dialects. If the
+enum type doesn't exist (e.g. host-managed schemas) or the connecting
+role doesn't own it, the upgrade is skipped with a warning instead of
+breaking startup — in the latter case, run the `ALTER TYPE` as the type
+owner before storing `dislike` interactions.
+
 ### File-based Storage
 
 For apps that don't need a database (e.g. static-site generators):
@@ -869,6 +901,8 @@ handler = ActivityPubHandler(storage=storage, actor_config=config, ...)
 | `outbox_path` | `str \| None` | `"/ap/outbox"` | Outbox URL path |
 | `followers_path` | `str \| None` | `"/ap/followers"` | Followers collection URL path |
 | `following_path` | `str \| None` | `"/ap/following"` | Following collection URL path |
+| `attributed_to` | `str \| None` | `None` | `attributedTo` on the actor document — typically the URL of a moderators collection for group actors ([FEP-1b12](https://fediverse.codeberg.page/fep/fep/1b12/), _Group federation_) |
+| `discoverable` | `bool` | `True` | `discoverable` flag on the actor document |
 
 #### Profile Metadata (Verified Links)
 
@@ -1244,7 +1278,26 @@ obj = Object(
 Key fields: `id`, `type`, `name`, `content`, `url`, `attributed_to`,
 `published`, `updated`, `summary`, `to`, `cc`, `tag`, `media_type`,
 `quote_control`, `quote_policy`, `interaction_policy`, `duration`,
-`replies`, `likes`, `shares`, `quotes`.
+`replies`, `likes`, `shares`, `quotes`, `audience`.
+
+`audience` carries the ActivityStreams `audience` property — the
+group/community URIs an object is scoped to ([FEP-1b12 group
+federation](https://fediverse.codeberg.page/fep/fep/1b12/), as used by Lemmy,
+PieFed, Mbin and Friendica). It accepts a URI string, a list of URI strings or
+`{"id": ...}` references, and is emitted in canonical form: a single value
+becomes a plain JSON string (the shape Lemmy expects for `Page.audience`),
+several values an array:
+
+```python
+post = Object(
+    id="https://example.com/posts/1",
+    type="Page",
+    name="Thread title",
+    audience="https://lemmy.example/c/selfhost",  # emitted as a plain string
+)
+```
+
+The same parse/emit rules apply to `Activity.audience`.
 
 `replies`, `likes`, `shares` and `quotes` are emitted verbatim — set
 them to a collection URL string or a `Collection`/`OrderedCollection`
@@ -1306,7 +1359,7 @@ handler.publish_object(audio)
 
 #### `Interaction`
 
-Represents a stored interaction from the fediverse (reply, like, boost, mention, quote):
+Represents a stored interaction from the fediverse (reply, like, dislike, boost, mention, quote):
 
 ```python
 from pubby import Interaction, InteractionType, InteractionStatus
@@ -1326,7 +1379,7 @@ interaction = Interaction(
 |-------|------|-------------|
 | `source_actor_id` | `str` | Actor URL of the interaction author |
 | `target_resource` | `str` | URL of the resource being interacted with |
-| `interaction_type` | `InteractionType` | `REPLY`, `LIKE`, `BOOST`, `MENTION`, or `QUOTE` |
+| `interaction_type` | `InteractionType` | `REPLY`, `LIKE`, `DISLIKE`, `BOOST`, `MENTION`, or `QUOTE` |
 | `activity_id` | `str` | ActivityPub activity ID |
 | `object_id` | `str` | ActivityPub object ID (for replies/quotes) |
 | `content` | `str` | HTML content (for replies/quotes/mentions) |
@@ -1624,7 +1677,9 @@ Available builders on `handler.outbox`:
 |---|---|
 | `build_delete_activity(object_id)` | `Delete` activity dict wrapping a `Tombstone` |
 | `build_like_activity(object_url, *, activity_id=None, published=None)` | `Like` activity dict |
+| `build_dislike_activity(object_url, *, activity_id=None, published=None)` | `Dislike` activity dict (Threadiverse downvote) |
 | `build_announce_activity(object_url, *, activity_id=None, published=None)` | `Announce` (boost) activity dict |
+| `build_announce_activity_nested(object, *, to=None, cc=None, activity_id=None, published=None)` | `Announce` activity dict wrapping a full inner object/activity verbatim (FEP-1b12 `Announce{Create{Page}}`) |
 | `build_undo_activity(inner_activity)` | `Undo` activity dict wrapping any activity |
 | `build_update_activity(obj)` | `Update` activity dict wrapping the updated `Object` |
 | `build_quote_request_activity(quoted_object_id, instrument, target_actor_id, *, activity_id=None, published=None)` | FEP-044f `QuoteRequest` activity dict |
@@ -1646,7 +1701,9 @@ application controls addressing, timestamps, or activity IDs itself:
 ```python
 from pubby import (
     build_announce_activity,
+    build_announce_activity_nested,
     build_delete_activity,
+    build_dislike_activity,
     build_like_activity,
     build_quote_authorization,
     build_quote_request_activity,
@@ -1665,6 +1722,21 @@ like = build_like_activity(
 )
 
 undo = build_undo_activity(like, actor_id="https://example.com/ap/actor")
+
+# Dislike (downvote) a Threadiverse post
+dislike = build_dislike_activity(
+    actor_id="https://example.com/ap/actor",
+    object_id="https://lemmy.example/post/42",
+)
+
+# Announce a whole inner activity — the FEP-1b12 group-federation form
+# `Announce{Create{Page}}`; the inner payload is embedded verbatim
+announce = build_announce_activity_nested(
+    actor_id="https://example.com/c/mygroup",
+    object=create_page_activity_document,
+    to=["https://www.w3.org/ns/activitystreams#Public"],
+    cc=["https://example.com/c/mygroup/followers"],
+)
 
 # Delete a local object by wrapping it in a Tombstone
 delete = build_delete_activity(

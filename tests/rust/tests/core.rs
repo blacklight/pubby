@@ -1461,6 +1461,21 @@ fn test_file_storage_reads_python_fixture() {
     assert_eq!(interactions[0].object_id, "https://r.com/posts/9");
     assert_eq!(interactions[0].content, "hello from Python");
 
+    // A `dislike` interaction written by the Python file storage reads
+    // back through Rust — the additive kind needs no schema migration.
+    let dislikes = storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            Some(InteractionType::Dislike),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(dislikes.len(), 1);
+    assert_eq!(
+        dislikes[0].source_actor_id,
+        "https://lemmy.example/users/alice"
+    );
+
     // Mention index written by Python reads back through Rust.
     let mentioned = storage
         .get_interactions_mentioning(
@@ -1833,4 +1848,507 @@ fn test_inbox_options_with_options() {
     );
     // user_agent defaulted from the actor id.
     assert!(!proc.user_agent.is_empty());
+}
+
+// ---------- Threadiverse primitives: audience, group actor fields,
+// nested Announce, Dislike ----------
+
+fn cache_actor(handler: &ActivityPubHandler, actor_id: &str) {
+    handler
+        .storage
+        .cache_remote_actor(
+            actor_id,
+            &json!({
+                "id": actor_id,
+                "type": "Person",
+                "preferredUsername": "alice",
+                "inbox": format!("{actor_id}/inbox"),
+            }),
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn test_actor_document_group_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+    let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+    let cfg = ActorConfig::from_json(&json!({
+        "base_url": "https://blog.example.com",
+        "username": "selfhost",
+        "type": "Group",
+        "attributed_to": "https://blog.example.com/ap/users/selfhost/collections/moderators",
+        "discoverable": false,
+    }))
+    .unwrap();
+    let handler =
+        ActivityPubHandler::new(storage, cfg, priv_key, HandlerOptions::default()).unwrap();
+    let doc = handler.get_actor_document();
+    assert_eq!(doc["type"], "Group");
+    assert_eq!(
+        doc["attributedTo"],
+        "https://blog.example.com/ap/users/selfhost/collections/moderators"
+    );
+    assert_eq!(doc["discoverable"], false);
+}
+
+#[test]
+fn test_actor_document_defaults_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    let doc = handler.get_actor_document();
+    assert_eq!(doc["discoverable"], true);
+    assert!(doc.get("attributedTo").is_none());
+}
+
+#[test]
+fn test_build_dislike_activity() {
+    let act = build_dislike_activity(
+        "https://blog.example.com/ap/actor",
+        "https://r.com/posts/1",
+        None,
+        None,
+        Some("https://blog.example.com/acts/d1"),
+        Some(&json!("2025-03-14T12:00:00+00:00")),
+        None,
+    );
+    assert_eq!(act["type"], "Dislike");
+    assert_eq!(act["object"], "https://r.com/posts/1");
+    assert_eq!(act["id"], "https://blog.example.com/acts/d1");
+    assert_eq!(act["published"], "2025-03-14T12:00:00+00:00");
+    assert_eq!(act["to"][0], AS_PUBLIC);
+}
+
+#[test]
+fn test_build_announce_activity_nested() {
+    let inner = json!({
+        "id": "https://lemmy.example/activities/create/1",
+        "type": "Create",
+        "actor": "https://lemmy.example/u/poster",
+        "object": {
+            "id": "https://lemmy.example/post/1",
+            "type": "Page",
+            "name": "Hello",
+            "audience": "https://lemmy.example/c/selfhost",
+        },
+    });
+    let act = build_announce_activity_nested(
+        "https://lemmy.example/c/selfhost",
+        &inner,
+        Some(vec![AS_PUBLIC.to_string()]),
+        Some(vec!["https://lemmy.example/c/selfhost/followers".into()]),
+        Some("https://lemmy.example/activities/announce/1"),
+        Some(&json!("2025-03-14T12:00:01+00:00")),
+        None,
+    );
+    assert_eq!(act["type"], "Announce");
+    // The inner payload is preserved verbatim.
+    assert_eq!(act["object"], inner);
+    assert_eq!(act["cc"][0], "https://lemmy.example/c/selfhost/followers");
+}
+
+#[test]
+fn test_dislike_inbox_stores_interaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://r.com/users/alice");
+    let activity = json!({
+        "id": "https://r.com/acts/d1",
+        "type": "Dislike",
+        "actor": "https://r.com/users/alice",
+        "object": "https://blog.example.com/posts/1",
+    });
+    handler
+        .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            Some(InteractionType::Dislike),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(interactions.len(), 1);
+    assert_eq!(interactions[0].interaction_type, InteractionType::Dislike);
+    assert_eq!(interactions[0].source_actor_id, "https://r.com/users/alice");
+}
+
+#[test]
+fn test_undo_dislike_deletes_interaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://r.com/users/alice");
+    let dislike = json!({
+        "id": "https://r.com/acts/d1",
+        "type": "Dislike",
+        "actor": "https://r.com/users/alice",
+        "object": "https://blog.example.com/posts/1",
+    });
+    handler
+        .process_inbox_activity(&dislike, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let undo = json!({
+        "id": "https://r.com/acts/u1",
+        "type": "Undo",
+        "actor": "https://r.com/users/alice",
+        "object": dislike,
+    });
+    handler
+        .process_inbox_activity(&undo, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            Some(InteractionType::Dislike),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert!(interactions.is_empty());
+}
+
+#[test]
+fn test_announce_nested_create_targets_inner_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://lemmy.example/c/selfhost");
+    let activity = json!({
+        "id": "https://lemmy.example/activities/announce/1",
+        "type": "Announce",
+        "actor": "https://lemmy.example/c/selfhost",
+        "object": {
+            "id": "https://lemmy.example/activities/create/1",
+            "type": "Create",
+            "actor": "https://lemmy.example/u/poster",
+            "object": {
+                "id": "https://blog.example.com/posts/9",
+                "type": "Page",
+            },
+        },
+    });
+    handler
+        .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/9",
+            Some(InteractionType::Boost),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(interactions.len(), 1);
+    // The boost targets the inner object — never the Create activity.
+    assert_eq!(
+        interactions[0].target_resource,
+        "https://blog.example.com/posts/9"
+    );
+
+    // Nothing stored under the Create activity id.
+    let bogus = handler
+        .storage
+        .get_interactions(
+            "https://lemmy.example/activities/create/1",
+            Some(InteractionType::Boost),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert!(bogus.is_empty());
+}
+
+#[test]
+fn test_announce_nested_non_create_dropped() {
+    for nested in ["Like", "Delete", "Update", "Undo", "Block"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handler = make_handler(&dir);
+        cache_actor(&handler, "https://lemmy.example/c/selfhost");
+        let activity = json!({
+            "id": format!("https://lemmy.example/activities/announce/{nested}"),
+            "type": "Announce",
+            "actor": "https://lemmy.example/c/selfhost",
+            "object": {
+                "id": format!("https://lemmy.example/activities/{nested}/1"),
+                "type": nested,
+                "actor": "https://lemmy.example/u/poster",
+                "object": "https://blog.example.com/posts/1",
+            },
+        });
+        handler
+            .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+            .unwrap();
+        // No interaction of any kind is recorded — the nested activity is
+        // unsigned by its claimed actor.
+        let interactions = handler
+            .storage
+            .get_interactions(
+                "https://blog.example.com/posts/1",
+                None,
+                InteractionStatus::Confirmed,
+            )
+            .unwrap();
+        assert!(
+            interactions.is_empty(),
+            "nested {nested} must not be recorded"
+        );
+    }
+}
+
+#[test]
+fn test_announce_bare_embedded_object_unchanged() {
+    // Bare objects still boost their id — including object types the SDK
+    // does not enumerate, such as `Question` (Mastodon polls),
+    // `Document`, `Person` and `Group`.
+    for object_type in ["Note", "Question", "Document", "Person", "Group"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handler = make_handler(&dir);
+        cache_actor(&handler, "https://r.com/users/alice");
+        let activity = json!({
+            "id": format!("https://r.com/acts/a1-{object_type}"),
+            "type": "Announce",
+            "actor": "https://r.com/users/alice",
+            "object": {
+                "id": "https://blog.example.com/posts/11",
+                "type": object_type,
+            },
+        });
+        handler
+            .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+            .unwrap();
+        let interactions = handler
+            .storage
+            .get_interactions(
+                "https://blog.example.com/posts/11",
+                Some(InteractionType::Boost),
+                InteractionStatus::Confirmed,
+            )
+            .unwrap();
+        assert_eq!(
+            interactions.len(),
+            1,
+            "bare {object_type} must still be boosted"
+        );
+    }
+}
+
+#[test]
+fn test_announce_list_typed_inner_object_boosted() {
+    // JSON-LD allows `type` to be a list. A list-typed bare object is
+    // treated as unknown and boosted, mirroring the Python SDK.
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://r.com/users/alice");
+    let activity = json!({
+        "id": "https://r.com/acts/a1-list-type",
+        "type": "Announce",
+        "actor": "https://r.com/users/alice",
+        "object": {
+            "id": "https://blog.example.com/posts/12",
+            "type": ["Note"],
+        },
+    });
+    handler
+        .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/12",
+            Some(InteractionType::Boost),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(
+        interactions.len(),
+        1,
+        "list-typed bare object must be boosted"
+    );
+}
+
+#[test]
+fn test_announce_whitespace_padded_types() {
+    // Whitespace-padded nested types match case-insensitively after
+    // trimming, mirroring the Python SDK: a padded `Like` is dropped, a
+    // padded `Create` targets the inner object.
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://r.com/users/alice");
+    let padded_like = json!({
+        "id": "https://r.com/acts/a1-padded-like",
+        "type": "Announce",
+        "actor": "https://r.com/users/alice",
+        "object": {
+            "id": "https://r.com/acts/like/2",
+            "type": " Like ",
+            "actor": "https://r.com/users/poster",
+            "object": "https://blog.example.com/posts/1",
+        },
+    });
+    handler
+        .process_inbox_activity(&padded_like, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            None,
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert!(interactions.is_empty(), "padded Like must not be recorded");
+
+    let padded_create = json!({
+        "id": "https://r.com/acts/a1-padded-create",
+        "type": "Announce",
+        "actor": "https://r.com/users/alice",
+        "object": {
+            "id": "https://r.com/acts/create/3",
+            "type": " create ",
+            "actor": "https://r.com/users/poster",
+            "object": {
+                "id": "https://blog.example.com/posts/13",
+                "type": "Page",
+            },
+        },
+    });
+    handler
+        .process_inbox_activity(&padded_create, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/13",
+            Some(InteractionType::Boost),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(
+        interactions.len(),
+        1,
+        "padded Create must target the inner object"
+    );
+}
+
+#[test]
+fn test_announce_non_string_id_ignored() {
+    // A bare object whose `id` is not a string is treated as having no
+    // id — no interaction, mirroring the Python SDK.
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://r.com/users/alice");
+    let activity = json!({
+        "id": "https://r.com/acts/a1-bad-id",
+        "type": "Announce",
+        "actor": "https://r.com/users/alice",
+        "object": {
+            "id": {"href": "https://blog.example.com/posts/14"},
+            "type": "Note",
+        },
+    });
+    handler
+        .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/14",
+            None,
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert!(
+        interactions.is_empty(),
+        "non-string id must not be recorded"
+    );
+}
+
+#[test]
+fn test_announce_unknown_activity_shaped_type_dropped() {
+    // An unknown type carrying both `actor` and `object` has the shape of
+    // an activity, not a bare object — it is unsigned by its claimed
+    // actor, so it is dropped.
+    let dir = tempfile::tempdir().unwrap();
+    let handler = make_handler(&dir);
+    cache_actor(&handler, "https://lemmy.example/c/selfhost");
+    let activity = json!({
+        "id": "https://lemmy.example/activities/announce/lock",
+        "type": "Announce",
+        "actor": "https://lemmy.example/c/selfhost",
+        "object": {
+            "id": "https://lemmy.example/activities/lock/1",
+            "type": "Lock",
+            "actor": "https://lemmy.example/u/poster",
+            "object": "https://blog.example.com/posts/1",
+        },
+    });
+    handler
+        .process_inbox_activity(&activity, "POST", "/ap/inbox", None, None, true)
+        .unwrap();
+    let interactions = handler
+        .storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            None,
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert!(interactions.is_empty());
+}
+
+#[test]
+fn test_dislike_file_storage_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = FileActivityPubStorage::new(dir.path(), true).unwrap();
+    let interaction = Interaction::new(
+        "https://lemmy.example/users/alice",
+        "https://blog.example.com/posts/1",
+        InteractionType::Dislike,
+    );
+    storage.store_interaction(&interaction).unwrap();
+    let interactions = storage
+        .get_interactions(
+            "https://blog.example.com/posts/1",
+            Some(InteractionType::Dislike),
+            InteractionStatus::Confirmed,
+        )
+        .unwrap();
+    assert_eq!(interactions.len(), 1);
+    assert_eq!(interactions[0].interaction_type, InteractionType::Dislike);
+}
+
+#[test]
+fn test_renderer_counts_downvotes() {
+    let renderer = pubby_sdk::render::InteractionsRenderer::new();
+    let like = Interaction::new(
+        "https://r.com/u/bob",
+        "https://blog.example.com/posts/1",
+        InteractionType::Like,
+    );
+    let dislike = Interaction::new(
+        "https://r.com/u/dave",
+        "https://blog.example.com/posts/1",
+        InteractionType::Dislike,
+    );
+    let html = renderer.render_interactions(&[like, dislike], None);
+    assert!(html.contains("⭐ 1"), "missing like counter: {html}");
+    assert!(html.contains("👎 1"), "missing downvote counter: {html}");
+}
+
+#[test]
+fn test_renderer_hides_zero_downvotes() {
+    // The downvote counter is hidden when no dislikes exist, so hosts
+    // that never receive a Dislike do not show a permanent `👎 0`.
+    let renderer = pubby_sdk::render::InteractionsRenderer::new();
+    let like = Interaction::new(
+        "https://r.com/u/bob",
+        "https://blog.example.com/posts/1",
+        InteractionType::Like,
+    );
+    let html = renderer.render_interactions(&[like], None);
+    assert!(html.contains("⭐ 1"), "missing like counter: {html}");
+    assert!(
+        !html.contains('👎'),
+        "zero-downvote counter should be hidden: {html}"
+    );
 }

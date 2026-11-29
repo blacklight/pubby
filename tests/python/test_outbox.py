@@ -13,7 +13,9 @@ from pubby.handlers._outbox import (
     AS_PUBLIC,
     OutboxProcessor,
     build_announce_activity,
+    build_announce_activity_nested,
     build_delete_activity,
+    build_dislike_activity,
     build_like_activity,
     build_undo_activity,
     build_update_activity,
@@ -1533,3 +1535,90 @@ class TestCustomDeliverCallable:
             deliver=sentinel,
         )
         assert handler.outbox.deliver is sentinel
+
+
+class TestBuildDislikeActivity:
+    def test_module_defaults(self):
+        activity = build_dislike_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id="https://remote.example.com/post/42",
+        )
+        assert activity["type"] == "Dislike"
+        assert activity["actor"] == "https://blog.example.com/ap/actor"
+        assert activity["object"] == "https://remote.example.com/post/42"
+        assert AS_PUBLIC in activity["to"]
+        assert activity["cc"] == []
+        assert activity["id"].startswith(
+            "https://blog.example.com/ap/actor/activities/"
+        )
+
+    def test_module_explicit_id_and_published(self):
+        ts = datetime(2025, 3, 14, 12, 0, 0, tzinfo=timezone.utc)
+        activity = build_dislike_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id="https://remote.example.com/post/42",
+            activity_id="https://blog.example.com/activities/dislike-1",
+            published=ts,
+        )
+        assert activity["id"] == "https://blog.example.com/activities/dislike-1"
+        assert activity["published"] == ts.isoformat()
+
+    def test_processor_method(self, outbox_processor):
+        activity = outbox_processor.build_dislike_activity(
+            "https://remote.example.com/post/42"
+        )
+        assert activity["type"] == "Dislike"
+        assert "https://blog.example.com/ap/followers" in activity["cc"]
+
+
+class TestBuildAnnounceActivityNested:
+    def test_module_preserves_inner_payload(self):
+        inner = {
+            "id": "https://lemmy.example.com/activities/create/1",
+            "type": "Create",
+            "actor": "https://lemmy.example.com/u/poster",
+            "published": "2025-03-14T12:00:00+00:00",
+            "to": ["https://lemmy.example.com/c/selfhost"],
+            "object": {
+                "id": "https://lemmy.example.com/post/1",
+                "type": "Page",
+                "name": "Hello",
+                "audience": "https://lemmy.example.com/c/selfhost",
+            },
+        }
+        activity = build_announce_activity_nested(
+            actor_id="https://lemmy.example.com/c/selfhost",
+            object=inner,
+            activity_id="https://lemmy.example.com/activities/announce/1",
+            published="2025-03-14T12:00:01+00:00",
+        )
+        assert activity["type"] == "Announce"
+        assert activity["actor"] == "https://lemmy.example.com/c/selfhost"
+        assert activity["object"] == inner
+        assert activity["id"] == "https://lemmy.example.com/activities/announce/1"
+        assert AS_PUBLIC in activity["to"]
+
+    def test_module_explicit_addressing_verbatim(self):
+        """Lemmy-shaped addressing passes through exactly as given."""
+        activity = build_announce_activity_nested(
+            actor_id="https://lemmy.example.com/c/selfhost",
+            object={"type": "Create", "object": {"id": "https://x.example/1"}},
+            to=[AS_PUBLIC],
+            cc=[
+                "https://lemmy.example.com/c/selfhost/followers",
+                "https://lemmy.example.com/u/poster",
+            ],
+        )
+        assert activity["to"] == [AS_PUBLIC]
+        assert activity["cc"] == [
+            "https://lemmy.example.com/c/selfhost/followers",
+            "https://lemmy.example.com/u/poster",
+        ]
+
+    def test_processor_method(self, outbox_processor):
+        activity = outbox_processor.build_announce_activity_nested(
+            {"type": "Create", "object": {"id": "https://x.example/1"}}
+        )
+        assert activity["type"] == "Announce"
+        assert activity["object"]["type"] == "Create"
+        assert "https://blog.example.com/ap/followers" in activity["cc"]

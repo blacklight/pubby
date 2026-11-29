@@ -177,6 +177,8 @@ class ActivityPubHandler:
         self.actor_featured = actor_config.featured
         self.actor_moved_to = actor_config.moved_to
         self.actor_also_known_as = actor_config.also_known_as
+        self.actor_attributed_to = actor_config.attributed_to
+        self.actor_discoverable = actor_config.discoverable
 
         # Derived URLs
         self.actor_id = f"{self.base_url}{self.actor_path}"
@@ -417,7 +419,7 @@ class ActivityPubHandler:
             ),
             public_key_pem=self.public_key_pem,
             manually_approves_followers=self.manually_approves,
-            discoverable=True,
+            discoverable=self.actor_discoverable,
             url=self.actor_url,
             endpoints={"sharedInbox": self.shared_inbox_url},
             attachment=self.actor_attachment,
@@ -426,6 +428,7 @@ class ActivityPubHandler:
             featured=self.actor_featured,
             moved_to=self.actor_moved_to,
             also_known_as=self.actor_also_known_as,
+            attributed_to=self.actor_attributed_to,
         )
 
         doc = actor.to_dict()

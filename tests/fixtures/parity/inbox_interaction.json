@@ -1,0 +1,405 @@
+{
+  "kind": "inbox_interaction",
+  "cases": [
+    {
+      "name": "announce_nested_create_targets_inner_object",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://lemmy.example/c/selfhost/activities/announce-1",
+          "type": "Announce",
+          "actor": "https://lemmy.example/c/selfhost",
+          "object": {
+            "id": "https://lemmy.example/activities/create/1",
+            "type": "Create",
+            "actor": "https://lemmy.example/u/poster",
+            "object": {
+              "id": "https://blog.example.com/posts/9",
+              "type": "Page",
+              "attributedTo": "https://lemmy.example/u/poster"
+            }
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/9",
+        "https://lemmy.example/activities/create/1"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/9",
+          "interaction_type": "boost"
+        }
+      ]
+    },
+    {
+      "name": "announce_nested_create_string_inner_object",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://lemmy.example/c/selfhost/activities/announce-2",
+          "type": "Announce",
+          "actor": "https://lemmy.example/c/selfhost",
+          "object": {
+            "id": "https://lemmy.example/activities/create/2",
+            "type": "Create",
+            "actor": "https://lemmy.example/u/poster",
+            "object": "https://blog.example.com/posts/10"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/10"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/10",
+          "interaction_type": "boost"
+        }
+      ]
+    },
+    {
+      "name": "announce_nested_like_dropped",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://lemmy.example/c/selfhost/activities/announce-3",
+          "type": "Announce",
+          "actor": "https://lemmy.example/c/selfhost",
+          "object": {
+            "id": "https://lemmy.example/activities/like/1",
+            "type": "Like",
+            "actor": "https://lemmy.example/u/poster",
+            "object": "https://blog.example.com/posts/1"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/1",
+        "https://lemmy.example/activities/like/1"
+      ],
+      "expected": []
+    },
+    {
+      "name": "announce_nested_unknown_activity_shaped_dropped",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://lemmy.example/c/selfhost/activities/announce-4",
+          "type": "Announce",
+          "actor": "https://lemmy.example/c/selfhost",
+          "object": {
+            "id": "https://lemmy.example/activities/lock/1",
+            "type": "Lock",
+            "actor": "https://lemmy.example/u/poster",
+            "object": "https://blog.example.com/posts/1"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/1",
+        "https://lemmy.example/activities/lock/1"
+      ],
+      "expected": []
+    },
+    {
+      "name": "announce_bare_unlisted_object_types_boosted",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/announce-question",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://blog.example.com/posts/11",
+            "type": "Question"
+          }
+        },
+        {
+          "id": "https://remote.example/users/alice/activities/announce-document",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://blog.example.com/posts/12",
+            "type": "Document"
+          }
+        },
+        {
+          "id": "https://remote.example/users/alice/activities/announce-person",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://blog.example.com/posts/13",
+            "type": "Person"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/11",
+        "https://blog.example.com/posts/12",
+        "https://blog.example.com/posts/13"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/11",
+          "interaction_type": "boost"
+        },
+        {
+          "target": "https://blog.example.com/posts/12",
+          "interaction_type": "boost"
+        },
+        {
+          "target": "https://blog.example.com/posts/13",
+          "interaction_type": "boost"
+        }
+      ]
+    },
+    {
+      "name": "dislike_stored",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/dislike-1",
+          "type": "Dislike",
+          "actor": "https://remote.example/users/alice",
+          "object": "https://blog.example.com/posts/1"
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/1"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/1",
+          "interaction_type": "dislike"
+        }
+      ]
+    },
+    {
+      "name": "undo_dislike_removes",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/dislike-1",
+          "type": "Dislike",
+          "actor": "https://remote.example/users/alice",
+          "object": "https://blog.example.com/posts/1"
+        },
+        {
+          "id": "https://remote.example/users/alice/activities/undo-dislike-1",
+          "type": "Undo",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://remote.example/users/alice/activities/dislike-1",
+            "type": "Dislike",
+            "object": "https://blog.example.com/posts/1"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/1"
+      ],
+      "expected": []
+    },
+    {
+      "name": "like_still_stored",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/like-1",
+          "type": "Like",
+          "actor": "https://remote.example/users/alice",
+          "object": "https://blog.example.com/posts/2"
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/2"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/2",
+          "interaction_type": "like"
+        }
+      ]
+    },
+    {
+      "name": "announce_list_typed_inner_object_boosted",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/announce-list-type",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://blog.example.com/posts/14",
+            "type": ["Note"]
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/14"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/14",
+          "interaction_type": "boost"
+        }
+      ]
+    },
+    {
+      "name": "announce_whitespace_padded_like_dropped",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/announce-padded-like",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": "https://lemmy.example/activities/like/2",
+            "type": " Like ",
+            "actor": "https://lemmy.example/u/poster",
+            "object": "https://blog.example.com/posts/1"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/1",
+        "https://lemmy.example/activities/like/2"
+      ],
+      "expected": []
+    },
+    {
+      "name": "announce_whitespace_padded_create_targets_inner",
+      "cached_actors": {
+        "https://lemmy.example/c/selfhost": {
+          "id": "https://lemmy.example/c/selfhost",
+          "type": "Person",
+          "preferredUsername": "selfhost",
+          "inbox": "https://lemmy.example/c/selfhost/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://lemmy.example/c/selfhost/activities/announce-padded-create",
+          "type": "Announce",
+          "actor": "https://lemmy.example/c/selfhost",
+          "object": {
+            "id": "https://lemmy.example/activities/create/3",
+            "type": " create ",
+            "actor": "https://lemmy.example/u/poster",
+            "object": {
+              "id": "https://blog.example.com/posts/15",
+              "type": "Page"
+            }
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/15",
+        "https://lemmy.example/activities/create/3"
+      ],
+      "expected": [
+        {
+          "target": "https://blog.example.com/posts/15",
+          "interaction_type": "boost"
+        }
+      ]
+    },
+    {
+      "name": "announce_non_string_id_ignored",
+      "cached_actors": {
+        "https://remote.example/users/alice": {
+          "id": "https://remote.example/users/alice",
+          "type": "Person",
+          "preferredUsername": "alice",
+          "inbox": "https://remote.example/users/alice/inbox"
+        }
+      },
+      "activities": [
+        {
+          "id": "https://remote.example/users/alice/activities/announce-bad-id",
+          "type": "Announce",
+          "actor": "https://remote.example/users/alice",
+          "object": {
+            "id": {"href": "https://blog.example.com/posts/16"},
+            "type": "Note"
+          }
+        }
+      ],
+      "query_targets": [
+        "https://blog.example.com/posts/16"
+      ],
+      "expected": []
+    }
+  ]
+}

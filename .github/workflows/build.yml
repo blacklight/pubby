@@ -17,6 +17,21 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pubby_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python 3.10
@@ -35,6 +50,11 @@ jobs:
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
         flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
     - name: Test with pytest
+      env:
+        # The Postgres upgrade tests drop and recreate the
+        # `ap_interactions` table and the `interaction_type` enum —
+        # this must always point at a disposable database.
+        PUBBY_TEST_POSTGRES_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/pubby_test
       run: |
         pytest tests/python
 

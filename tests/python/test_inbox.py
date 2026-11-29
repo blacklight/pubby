@@ -1092,6 +1092,317 @@ class TestHandleAnnounce:
         assert interaction.target_resource == "https://blog.example.com/post/2"
 
 
+class TestHandleDislike:
+    @patch("pubby.handlers._inbox.requests")
+    def test_dislike_stores_interaction(
+        self, mock_requests, inbox_processor, mock_storage
+    ):
+        actor_id = "https://remote.example.com/users/alice"
+        actor_data = _remote_actor_data(actor_id)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = actor_data
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        activity = {
+            "id": f"{actor_id}/activities/dislike-1",
+            "type": "Dislike",
+            "actor": actor_id,
+            "object": "https://blog.example.com/post/1",
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_called_once()
+
+        interaction = mock_storage.store_interaction.call_args[0][0]
+        assert interaction.interaction_type == InteractionType.DISLIKE
+        assert interaction.target_resource == "https://blog.example.com/post/1"
+        assert interaction.author_name == "Alice"
+
+    def test_undo_dislike_deletes_interaction(self, inbox_processor, mock_storage):
+        actor_id = "https://remote.example.com/users/alice"
+        target = "https://blog.example.com/post/1"
+        activity = {
+            "id": f"{actor_id}/activities/undo-dislike-1",
+            "type": "Undo",
+            "actor": actor_id,
+            "object": {
+                "id": f"{actor_id}/activities/dislike-1",
+                "type": "Dislike",
+                "object": target,
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.delete_interaction.assert_called_once_with(
+            actor_id, target, InteractionType.DISLIKE
+        )
+
+
+class TestHandleNestedAnnounce:
+    """FEP-1b12 nested announces — the boost targets the inner object of a
+    nested Create; any other nested activity is never recorded."""
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_announce_create_targets_inner_object(
+        self, mock_requests, inbox_processor, mock_storage
+    ):
+        actor_id = "https://remote.example.com/c/selfhost"
+        actor_data = _remote_actor_data(actor_id)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = actor_data
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-1",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": "https://lemmy.example.com/activities/create/1",
+                "type": "Create",
+                "actor": "https://lemmy.example.com/u/poster",
+                "object": {
+                    "id": "https://blog.example.com/post/9",
+                    "type": "Page",
+                    "attributedTo": "https://lemmy.example.com/u/poster",
+                },
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_called_once()
+
+        interaction = mock_storage.store_interaction.call_args[0][0]
+        assert interaction.interaction_type == InteractionType.BOOST
+        # The target is the inner object id — never the Create activity id.
+        assert interaction.target_resource == "https://blog.example.com/post/9"
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_announce_create_string_inner_object(
+        self, mock_requests, inbox_processor, mock_storage
+    ):
+        actor_id = "https://remote.example.com/c/selfhost"
+        actor_data = _remote_actor_data(actor_id)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = actor_data
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-2",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": "https://lemmy.example.com/activities/create/2",
+                "type": "Create",
+                "actor": "https://lemmy.example.com/u/poster",
+                "object": "https://blog.example.com/post/10",
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        interaction = mock_storage.store_interaction.call_args[0][0]
+        assert interaction.target_resource == "https://blog.example.com/post/10"
+
+    @pytest.mark.parametrize(
+        "nested_type", ["Like", "Delete", "Update", "Undo", "Block"]
+    )
+    def test_announce_nested_non_create_activity_dropped(
+        self, nested_type, inbox_processor, mock_storage
+    ):
+        """A nested non-Create activity is unsigned by its claimed actor —
+        no interaction, no callback, no dispatch."""
+        actor_id = "https://remote.example.com/c/selfhost"
+        callback = MagicMock()
+        inbox_processor.on_interaction_received = callback
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-3",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": f"https://lemmy.example.com/activities/{nested_type.lower()}/1",
+                "type": nested_type,
+                "actor": "https://lemmy.example.com/u/poster",
+                "object": "https://blog.example.com/post/1",
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_not_called()
+        callback.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "object_type", ["Note", "Question", "Document", "Person", "Group"]
+    )
+    @patch("pubby.handlers._inbox.requests")
+    def test_announce_embedded_bare_object_unchanged(
+        self, mock_requests, object_type, inbox_processor, mock_storage
+    ):
+        """A bare embedded object (no activity wrapper) still boosts its
+        id — including object types the SDK does not enumerate, such as
+        ``Question`` (Mastodon polls), ``Document``, ``Person`` and
+        ``Group``."""
+        actor_id = "https://remote.example.com/users/alice"
+        actor_data = _remote_actor_data(actor_id)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = actor_data
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-4",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": "https://blog.example.com/post/11",
+                "type": object_type,
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_called_once()
+        interaction = mock_storage.store_interaction.call_args[0][0]
+        assert interaction.interaction_type == InteractionType.BOOST
+        assert interaction.target_resource == "https://blog.example.com/post/11"
+
+    def test_announce_unknown_activity_shaped_type_dropped(
+        self, inbox_processor, mock_storage
+    ):
+        """An unknown type carrying both ``actor`` and ``object`` has the
+        shape of an activity, not a bare object — it is unsigned by its
+        claimed actor, so it is dropped."""
+        actor_id = "https://remote.example.com/c/selfhost"
+        callback = MagicMock()
+        inbox_processor.on_interaction_received = callback
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-5",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": "https://lemmy.example.com/activities/lock/1",
+                "type": "Lock",
+                "actor": "https://lemmy.example.com/u/poster",
+                "object": "https://blog.example.com/post/1",
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_not_called()
+        callback.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_announce_list_typed_inner_object_boosted(
+        self, mock_requests, inbox_processor, mock_storage
+    ):
+        """JSON-LD allows ``type`` to be a list. A list-typed bare object
+        is treated as unknown and boosted, mirroring the Rust SDK — it
+        must not raise."""
+        actor_id = "https://remote.example.com/users/alice"
+        callback = MagicMock()
+        inbox_processor.on_interaction_received = callback
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = _remote_actor_data(actor_id)
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-6",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": "https://blog.example.com/post/12",
+                "type": ["Note"],
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_called_once()
+        interaction = mock_storage.store_interaction.call_args[0][0]
+        assert interaction.interaction_type == InteractionType.BOOST
+        assert interaction.target_resource == "https://blog.example.com/post/12"
+
+    @pytest.mark.parametrize("padded_type", [" Like ", " create "])
+    @patch("pubby.handlers._inbox.requests")
+    def test_announce_whitespace_padded_type(
+        self, mock_requests, padded_type, inbox_processor, mock_storage
+    ):
+        """Whitespace-padded nested types match case-insensitively after
+        stripping, mirroring the Rust SDK: a padded ``Like`` is dropped,
+        a padded ``Create`` targets the inner object."""
+        actor_id = "https://remote.example.com/c/selfhost"
+        callback = MagicMock()
+        inbox_processor.on_interaction_received = callback
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = _remote_actor_data(actor_id)
+        mock_resp.raise_for_status = MagicMock()
+        mock_requests.get.return_value = mock_resp
+
+        inner = {
+            "id": "https://lemmy.example.com/activities/x/1",
+            "type": padded_type,
+            "actor": "https://lemmy.example.com/u/poster",
+            "object": "https://blog.example.com/post/13",
+        }
+        if padded_type == " create ":
+            inner["object"] = {
+                "id": "https://blog.example.com/post/13",
+                "type": "Page",
+            }
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-7",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": inner,
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        if padded_type == " Like ":
+            mock_storage.store_interaction.assert_not_called()
+            callback.assert_not_called()
+        else:
+            mock_storage.store_interaction.assert_called_once()
+            interaction = mock_storage.store_interaction.call_args[0][0]
+            assert interaction.interaction_type == InteractionType.BOOST
+            assert interaction.target_resource == "https://blog.example.com/post/13"
+
+    def test_announce_non_string_id_ignored(self, inbox_processor, mock_storage):
+        """A bare object whose ``id`` is not a string is treated as
+        having no id — no interaction, mirroring the Rust SDK."""
+        actor_id = "https://remote.example.com/users/alice"
+        callback = MagicMock()
+        inbox_processor.on_interaction_received = callback
+
+        activity = {
+            "id": f"{actor_id}/activities/announce-8",
+            "type": "Announce",
+            "actor": actor_id,
+            "object": {
+                "id": {"href": "https://blog.example.com/post/14"},
+                "type": "Note",
+            },
+        }
+
+        inbox_processor.process(activity, skip_verification=True)
+        mock_storage.store_interaction.assert_not_called()
+        callback.assert_not_called()
+
+
 class TestHandleDelete:
     def test_delete_removes_interactions_by_object_id(
         self, inbox_processor, mock_storage

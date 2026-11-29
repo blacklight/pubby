@@ -1,0 +1,40 @@
+{
+  "kind": "interaction_mapping",
+  "cases": [
+    {
+      "name": "create_maps_to_reply",
+      "input": "Create",
+      "expected": "reply"
+    },
+    {
+      "name": "like_maps_to_like",
+      "input": "Like",
+      "expected": "like"
+    },
+    {
+      "name": "dislike_maps_to_dislike",
+      "input": "Dislike",
+      "expected": "dislike"
+    },
+    {
+      "name": "announce_maps_to_boost",
+      "input": "Announce",
+      "expected": "boost"
+    },
+    {
+      "name": "case_insensitive",
+      "input": "dislike",
+      "expected": "dislike"
+    },
+    {
+      "name": "unmappable_delete",
+      "input": "Delete",
+      "expected": null
+    },
+    {
+      "name": "unmappable_follow",
+      "input": "Follow",
+      "expected": null
+    }
+  ]
+}

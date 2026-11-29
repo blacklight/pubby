@@ -1,0 +1,86 @@
+{
+  "kind": "object_roundtrip",
+  "description": "Object.audience parse/emit \u2014 a single value re-emits as a plain string, never a one-element array (Lemmy rejects arrays for Page.audience).",
+  "cases": [
+    {
+      "name": "single string audience",
+      "input": {
+        "id": "https://remote.example/posts/1",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "audience": "https://lemmy.example/c/selfhost"
+      },
+      "expected": {
+        "id": "https://remote.example/posts/1",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "attributedTo": "",
+        "to": [],
+        "cc": [],
+        "audience": "https://lemmy.example/c/selfhost"
+      }
+    },
+    {
+      "name": "list audience with id-reference entries",
+      "input": {
+        "id": "https://remote.example/posts/2",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "audience": [
+          "https://a.example/c/one",
+          {
+            "id": "https://b.example/c/two"
+          }
+        ]
+      },
+      "expected": {
+        "id": "https://remote.example/posts/2",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "attributedTo": "",
+        "to": [],
+        "cc": [],
+        "audience": [
+          "https://a.example/c/one",
+          "https://b.example/c/two"
+        ]
+      }
+    },
+    {
+      "name": "reference object audience",
+      "input": {
+        "id": "https://remote.example/posts/3",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "audience": {
+          "id": "https://a.example/c/one"
+        }
+      },
+      "expected": {
+        "id": "https://remote.example/posts/3",
+        "type": "Page",
+        "content": "<p>hi</p>",
+        "attributedTo": "",
+        "to": [],
+        "cc": [],
+        "audience": "https://a.example/c/one"
+      }
+    },
+    {
+      "name": "no audience",
+      "input": {
+        "id": "https://remote.example/posts/4",
+        "type": "Note",
+        "content": "<p>hi</p>"
+      },
+      "expected": {
+        "id": "https://remote.example/posts/4",
+        "type": "Note",
+        "content": "<p>hi</p>",
+        "attributedTo": "",
+        "to": [],
+        "cc": []
+      }
+    }
+  ]
+}
