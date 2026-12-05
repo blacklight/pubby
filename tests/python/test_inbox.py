@@ -1738,7 +1738,7 @@ class TestFetchActorSignedRequest:
             "Signature": "sig",
             "Date": "now",
             "Host": "remote.example.com",
-            "Accept": "application/activity+json, application/ld+json",
+            "Accept": "application/activity+json",
         }
 
         mock_resp = MagicMock()
@@ -1767,7 +1767,7 @@ class TestFetchActorSignedRequest:
             "Signature": "test-sig",
             "Date": "Wed, 01 Jan 2025 00:00:00 GMT",
             "Host": "remote.example.com",
-            "Accept": "application/activity+json, application/ld+json",
+            "Accept": "application/activity+json",
         }
 
         mock_resp = MagicMock()

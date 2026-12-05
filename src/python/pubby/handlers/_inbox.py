@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .._http import is_safe_outbound_url
+from .._http import ACTIVITYPUB_ACCEPT, is_safe_outbound_url
 
 from .._model import (
     Activity,
@@ -290,7 +290,7 @@ class InboxProcessor:
 
         try:
             base_headers = {
-                "Accept": "application/activity+json, application/ld+json",
+                "Accept": ACTIVITYPUB_ACCEPT,
             }
             signer = (
                 sign_request_rfc9421
@@ -317,7 +317,7 @@ class InboxProcessor:
                 actor_id,
                 headers={
                     **signed_headers,
-                    "Accept": "application/activity+json, application/ld+json",
+                    "Accept": ACTIVITYPUB_ACCEPT,
                     "User-Agent": self.user_agent,
                 },
                 timeout=self.http_timeout,

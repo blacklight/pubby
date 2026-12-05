@@ -471,7 +471,9 @@ delivery pipeline:
   key_id=None, allowed_instances=None, blocked_instances=None,
   user_agent=None, timeout=10.0)`** — resolves a remote actor's inbox
   using the actor cache and an optional signed HTTP GET, with
-  allow/block domain filtering.
+  allow/block domain filtering. Remote document fetches use exactly
+  `Accept: application/activity+json` because several implementations do
+  not correctly negotiate multi-type Accept headers.
 
 ### 10. WebFinger Client — `pubby.webfinger`
 

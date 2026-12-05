@@ -15,7 +15,7 @@ use crate::crypto::rfc9421;
 use crate::crypto::signatures::{signature_key_id, verify_request, SignOptions};
 use crate::crypto::{sign_outgoing, Ed25519Identity, SignatureScheme};
 use crate::error::{ActivityPubError, Result};
-use crate::http::HttpClient;
+use crate::http::{HttpClient, ACTIVITYPUB_ACCEPT};
 use crate::model::{
     ap_context, Activity, ActivityType, Actor, FollowPolicy, FollowRequest, Follower, Interaction,
     InteractionStatus, InteractionType, Object,
@@ -398,10 +398,7 @@ impl InboxProcessor {
             return Some(cached);
         }
         let base_headers: HashMap<String, String> = [
-            (
-                "Accept".into(),
-                "application/activity+json, application/ld+json".into(),
-            ),
+            ("Accept".into(), ACTIVITYPUB_ACCEPT.into()),
             ("User-Agent".into(), self.user_agent.clone()),
         ]
         .into_iter()

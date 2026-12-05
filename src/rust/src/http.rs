@@ -28,6 +28,8 @@ pub const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 /// Maximum redirect hops followed for a GET request.
 pub const MAX_REDIRECTS: u32 = 5;
 
+pub(crate) const ACTIVITYPUB_ACCEPT: &str = "application/activity+json";
+
 /// A synchronous HTTP response (status + headers + body).
 #[derive(Debug)]
 pub struct HttpResponse {

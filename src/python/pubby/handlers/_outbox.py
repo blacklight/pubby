@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Collection
 import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from .._http import ACTIVITYPUB_ACCEPT
 from .._model import (
     AP_CONTEXT,
     Actor,
@@ -1214,7 +1215,7 @@ class OutboxProcessor:
 
         try:
             base_headers = {
-                "Accept": "application/activity+json, application/ld+json",
+                "Accept": ACTIVITYPUB_ACCEPT,
             }
             signer = (
                 sign_request_rfc9421
@@ -1238,7 +1239,7 @@ class OutboxProcessor:
                 actor_url,
                 headers={
                     **signed_headers,
-                    "Accept": "application/activity+json, application/ld+json",
+                    "Accept": ACTIVITYPUB_ACCEPT,
                     "User-Agent": self.user_agent,
                 },
                 timeout=self.http_timeout,

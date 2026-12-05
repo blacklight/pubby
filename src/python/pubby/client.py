@@ -17,7 +17,7 @@ from .crypto import (
     signing_identity,
 )
 from .handlers._client import get_default_user_agent
-from ._http import guarded_get, is_safe_outbound_url
+from ._http import ACTIVITYPUB_ACCEPT, guarded_get, is_safe_outbound_url
 from .moderation import is_domain_blocked
 from .storage import ActivityPubStorage
 
@@ -82,8 +82,8 @@ def resolve_actor_inbox(
     - Returns ``None`` for non-HTTP(S) actor IDs.
     - Applies allow/block domain filtering before any network call.
     - Consults ``storage.get_cached_actor(actor_url)`` first.
-    - Fetches the actor document with ``Accept: application/activity+json,
-      application/ld+json`` on cache miss.
+    - Fetches the actor document with ``Accept: application/activity+json``
+      on cache miss.
     - Signs the GET when both ``private_key`` and ``key_id`` are provided.
     - Caches successful fetches via ``storage.cache_remote_actor``.
     - Returns ``inbox`` when available, otherwise ``endpoints.sharedInbox``.
@@ -131,7 +131,7 @@ def resolve_actor_inbox(
 
     try:
         headers = {
-            "Accept": "application/activity+json, application/ld+json",
+            "Accept": ACTIVITYPUB_ACCEPT,
             "User-Agent": user_agent or get_default_user_agent(actor_url),
         }
 

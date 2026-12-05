@@ -1582,6 +1582,9 @@ inbox = resolve_actor_inbox(
 ```
 
 - Consults the actor cache first (`storage.get_cached_actor`).
+- Fetches with exactly `Accept: application/activity+json`, the baseline
+  ActivityPub media type (multi-type Accept headers are not reliably
+  content-negotiated by all servers).
 - Signs the GET when both `private_key` and `key_id` are provided; accepts an
   `RSAPrivateKey` object or a PEM string/bytes.
 - Filters blocked/non-allowed instances before making a network call.

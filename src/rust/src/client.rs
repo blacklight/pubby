@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::crypto::signatures::SignOptions;
 use crate::crypto::{sign_outgoing, Ed25519Identity, SignatureScheme};
 use crate::handlers::client::get_default_user_agent;
-use crate::http::HttpClient;
+use crate::http::{HttpClient, ACTIVITYPUB_ACCEPT};
 use crate::moderation::is_domain_blocked;
 use crate::storage::ActivityPubStorage;
 
@@ -87,10 +87,7 @@ pub fn resolve_actor_inbox(
     }
 
     let mut headers: std::collections::HashMap<String, String> = [
-        (
-            "Accept".to_string(),
-            "application/activity+json, application/ld+json".to_string(),
-        ),
+        ("Accept".to_string(), ACTIVITYPUB_ACCEPT.to_string()),
         (
             "User-Agent".to_string(),
             options

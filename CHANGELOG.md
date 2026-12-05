@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- Remote document and actor fetches now send exactly
+  `Accept: application/activity+json` in both SDKs. Some ActivityPub
+  implementations — notably Lemmy — do not parse multi-type Accept headers
+  correctly and return their HTML frontend instead of the requested object.
+
 ## 0.7.0
 
 ### Added

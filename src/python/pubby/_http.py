@@ -10,6 +10,8 @@ _MAX_REDIRECTS = 5
 
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan")
 
+ACTIVITYPUB_ACCEPT = "application/activity+json"
+
 
 def _ip_is_public(ip: ipaddress._BaseAddress) -> bool:
     if not ip.is_global:

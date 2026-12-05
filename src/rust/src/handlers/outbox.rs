@@ -13,7 +13,7 @@ use crate::cache::{self, DocumentCache};
 use crate::crypto::signatures::SignOptions;
 use crate::crypto::{sign_outgoing, Ed25519Identity, SignatureScheme};
 use crate::error::Result;
-use crate::http::HttpClient;
+use crate::http::{HttpClient, ACTIVITYPUB_ACCEPT};
 use crate::model::{ap_context, Actor, Follower, Object, AS_PUBLIC};
 use crate::moderation::is_domain_blocked;
 use crate::quotes::FEP_044F_CONTEXT;
@@ -824,10 +824,7 @@ impl OutboxProcessor {
             return Some(cached);
         }
         let base_headers: std::collections::HashMap<String, String> = [
-            (
-                "Accept".to_string(),
-                "application/activity+json, application/ld+json".to_string(),
-            ),
+            ("Accept".to_string(), ACTIVITYPUB_ACCEPT.to_string()),
             ("User-Agent".to_string(), self.user_agent.clone()),
         ]
         .into_iter()

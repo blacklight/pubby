@@ -126,7 +126,7 @@ class TestResolveActorInbox:
 
         call_kwargs = mock_requests.get.call_args.kwargs
         headers = call_kwargs["headers"]
-        assert headers["Accept"] == "application/activity+json, application/ld+json"
+        assert headers["Accept"] == "application/activity+json"
         assert "Signature" in headers
         assert "Date" in headers
         assert "Host" in headers
@@ -152,7 +152,7 @@ class TestResolveActorInbox:
         call_kwargs = mock_requests.get.call_args.kwargs
         headers = call_kwargs["headers"]
         assert "Signature" not in headers
-        assert headers["Accept"] == "application/activity+json, application/ld+json"
+        assert headers["Accept"] == "application/activity+json"
 
     @patch("pubby.client.requests")
     def test_user_agent_override(self, mock_requests, storage):
