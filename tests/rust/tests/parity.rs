@@ -211,8 +211,31 @@ fn run_case(kind: &str, case: &Value) -> Value {
             handler.get_actor_document()
         }
         "inbox_interaction" => run_inbox_case(case),
+        "proof_verification" => run_proof_case(case),
         "activity_vocabulary" => run_vocabulary_case(case),
         other => panic!("unknown fixture kind: {other}"),
+    }
+}
+
+/// Verify the case's embedded proof against the pre-seeded actor
+/// documents and return `"valid"`/`"invalid"`.
+fn run_proof_case(case: &Value) -> Value {
+    use pubby_sdk::crypto::proofs::verify_embedded_proof;
+    use pubby_sdk::jsonld::ContextLoader;
+
+    let cached = case.get("cached_actors").and_then(|v| v.as_object()).unwrap();
+    let fetch = move |actor_id: &str| cached.get(actor_id).cloned();
+    let loader = ContextLoader::new(
+        pubby_sdk::http::HttpClient::new(std::time::Duration::from_secs(10)),
+    );
+    match verify_embedded_proof(
+        &case["activity"],
+        case["expected_actor"].as_str().unwrap(),
+        &fetch,
+        &loader,
+    ) {
+        Ok(()) => json!("valid"),
+        Err(_) => json!("invalid"),
     }
 }
 

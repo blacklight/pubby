@@ -2,6 +2,53 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- **Embedded activity proofs — forwarded activities are now accepted**
+  (both the Python and the Rust SDK, kept in parity by a new shared
+  `proof_verification` fixture). An HTTP signature proves *who
+  delivered* an activity; when the delivering key owner differs from
+  `activity.actor`, the delivery is a *forward* — Mastodon re-delivers
+  replies to local posts and boosts signed with the local account's
+  key. Those deliveries were previously rejected outright, silently
+  dropping a large share of federation content. They are now accepted
+  when the activity carries an embedded proof made by the claimed
+  actor:
+
+  - **LD-Signature** (`RsaSignature2017`) — verified through URDNA2015
+    canonicalization (new `pubby.jsonld` module / `pubby_sdk::jsonld`,
+    built on `pyld` and the `json-ld` + `rdf-canon` crates
+    respectively) against the `https://w3id.org/identity/v1` context,
+    which is now **bundled** in both SDKs: its origin
+    (`web-payments.org`) is unreachable from a growing number of
+    networks and the document has been frozen since 2016. Validated
+    byte-for-byte against real Mastodon signatures.
+  - **FEP-8b32 Object Integrity Proof** (`eddsa-jcs-2022`) — Ed25519
+    over RFC 8785 JCS canonicalizations (new `jcs` module in the Rust
+    SDK, the `jcs` package on the Python side), with Multikey
+    (`publicKeyMultibase`) key resolution across `publicKey`,
+    `additionalPublicKeys`, `assertionMethod`, `authentication` and
+    `verificationMethod`. `mldsa44-jcs-2024` is recognized but not
+    supported. Validated against real Hubzilla/fedizen proofs.
+
+  In both cases the proof's key must be advertised by the claimed
+  actor's document — the same anti-spoofing bar the direct-delivery
+  path applies — so a forwarder cannot attribute an activity to an
+  actor it does not control. Forwarded activities without a
+  verifiable embedded proof are still rejected.
+
+  New API: `pubby.crypto.verify_embedded_proof()` /
+  `verify_ld_signature()` / `verify_integrity_proof()` /
+  `sign_ld_signature()` / `sign_integrity_proof()` (Python),
+  `pubby_sdk::crypto::proofs::*` (Rust).
+
+### Changed
+
+- `pyld` and `jcs` are new Python SDK dependencies; `json-ld`,
+  `rdf-canon` and `oxrdf` are new Rust SDK dependencies.
+
 ## 0.7.1
 
 ### Fixed

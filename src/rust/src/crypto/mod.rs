@@ -11,6 +11,7 @@ use rsa::RsaPrivateKey;
 use crate::error::Result;
 
 pub mod keys;
+pub mod proofs;
 pub mod rfc9421;
 pub mod signatures;
 

@@ -9,6 +9,13 @@ from ._keys import (
     load_private_key,
     load_public_key,
 )
+from ._proofs import (
+    sign_integrity_proof,
+    sign_ld_signature,
+    verify_embedded_proof,
+    verify_integrity_proof,
+    verify_ld_signature,
+)
 from ._signatures import (
     Ed25519Identity,
     SignatureScheme,
@@ -35,9 +42,14 @@ __all__ = [
     "load_private_key",
     "load_public_key",
     "parse_signatures_rfc9421",
+    "sign_integrity_proof",
+    "sign_ld_signature",
     "sign_request",
     "sign_request_rfc9421",
     "signing_identity",
+    "verify_embedded_proof",
+    "verify_integrity_proof",
+    "verify_ld_signature",
     "verify_request",
     "verify_request_rfc9421",
 ]

@@ -2,6 +2,7 @@
 Inbox processing — dispatch incoming activities by type.
 """
 
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -40,6 +41,7 @@ from ..crypto import (
     sign_request,
     sign_request_rfc9421,
     signing_identity,
+    verify_embedded_proof,
     verify_request,
     verify_request_rfc9421,
 )
@@ -418,9 +420,39 @@ class InboxProcessor:
             verify_request(load_public_key(public_key_pem), method, path, headers, body)
 
         if expected_actor and expected_actor != actor_url:
-            self._verify_key_ownership(key_id, expected_actor)
+            self._verify_actor_binding(key_id, expected_actor, body)
 
         return actor_url
+
+    def _verify_actor_binding(
+        self,
+        key_id: str,
+        expected_actor: str,
+        body: Optional[bytes],
+    ) -> None:
+        """
+        Bind the verified signer to the claimed activity actor.
+
+        A signer that differs from ``activity.actor`` is a *forwarded*
+        activity — a third-party server re-delivering an activity it
+        received (Mastodon does this for replies to local posts and
+        for boosts, signing with the local account's key). Those are
+        accepted only when the activity carries an embedded proof
+        (LD-Signature or FEP-8b32 integrity proof) that establishes
+        the claimed actor's authorship; without one, the strict
+        key-ownership check applies and the activity is rejected.
+        """
+        try:
+            activity = json.loads(body) if body else None
+        except (TypeError, ValueError):
+            activity = None
+        if isinstance(activity, dict) and (
+            isinstance(activity.get("signature"), dict)
+            or isinstance(activity.get("proof"), dict)
+        ):
+            verify_embedded_proof(activity, expected_actor, self._fetch_actor)
+            return
+        self._verify_key_ownership(key_id, expected_actor)
 
     def _verify_key_ownership(self, key_id: str, expected_actor: str) -> None:
         """

@@ -257,6 +257,9 @@ pub struct InboxProcessor {
     pub on_interaction_received: Option<OnInteractionReceived>,
     /// Timeout for outgoing HTTP requests.
     pub http_client: HttpClient,
+    /// Shared JSON-LD context loader (remote contexts cached for the
+    /// processor's lifetime; the identity context is bundled).
+    pub context_loader: Arc<crate::jsonld::ContextLoader>,
     /// User-Agent for outgoing HTTP requests.
     pub user_agent: String,
     /// Auto-approve quote requests targeting local objects.
@@ -323,6 +326,7 @@ impl InboxProcessor {
     /// Create an inbox processor from an [`InboxOptions`] struct.
     pub fn with_options(opts: InboxOptions) -> Self {
         let actor_id = opts.actor_id;
+        let context_loader = Arc::new(crate::jsonld::ContextLoader::new(opts.http_client.clone()));
         InboxProcessor {
             storage: opts.storage,
             document_cache: opts.document_cache,
@@ -330,6 +334,7 @@ impl InboxProcessor {
             key_id: opts.key_id,
             on_interaction_received: opts.on_interaction_received,
             http_client: opts.http_client,
+            context_loader,
             user_agent: opts
                 .user_agent
                 .unwrap_or_else(|| get_default_user_agent(&actor_id)),
@@ -510,11 +515,44 @@ impl InboxProcessor {
 
         if let Some(expected) = expected_actor {
             if expected != actor_url {
-                self.verify_key_ownership(&key_id, expected)?;
+                self.verify_actor_binding(&key_id, &expected, body)?;
             }
         }
 
         Ok(actor_url)
+    }
+
+    /// Bind the verified signer to the claimed activity actor.
+    ///
+    /// A signer that differs from `activity.actor` is a *forwarded*
+    /// activity — a third-party server re-delivering an activity it
+    /// received (Mastodon does this for replies to local posts and for
+    /// boosts, signing with the local account's key). Those are
+    /// accepted only when the activity carries an embedded proof
+    /// (LD-Signature or FEP-8b32 integrity proof) that establishes the
+    /// claimed actor's authorship; without one, the strict
+    /// key-ownership check applies and the activity is rejected.
+    fn verify_actor_binding(
+        &self,
+        key_id: &str,
+        expected_actor: &str,
+        body: Option<&[u8]>,
+    ) -> Result<()> {
+        let embedded_proof = body
+            .and_then(|body| serde_json::from_slice::<Value>(body).ok())
+            .filter(|activity| {
+                activity.get("signature").is_some_and(Value::is_object)
+                    || activity.get("proof").is_some_and(Value::is_object)
+            });
+        if let Some(activity) = embedded_proof {
+            return crate::crypto::proofs::verify_embedded_proof(
+                &activity,
+                expected_actor,
+                &|actor_id| self.fetch_actor(actor_id),
+                &self.context_loader,
+            );
+        }
+        self.verify_key_ownership(key_id, expected_actor)
     }
 
     /// Check that `expected_actor`'s document delegates to `key_id`.

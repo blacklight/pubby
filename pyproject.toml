@@ -6,6 +6,8 @@ license = "AGPL-3.0-or-later"
 dependencies = [
   "cryptography>=41.0",
   "jinja2",
+  "jcs>=0.3",
+  "pyld>=3.3",
   "requests",
 ]
 authors = [

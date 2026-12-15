@@ -1209,7 +1209,9 @@ activity's `actor`. When the `keyId` resolves to a different actor than
 `activity.actor` — e.g. an instance-level signing key — the claimed actor's
 document must advertise the key (`publicKey.id` equal to the `keyId`;
 `publicKey` may be a list), otherwise the delivery is rejected with
-`SignatureVerificationError` (HTTP 401 on the bundled routes).
+`SignatureVerificationError` (HTTP 401 on the bundled routes) — *unless*
+the activity carries an embedded proof establishing the claimed actor's
+authorship (see **Forwarded activities** below).
 
 Verification is **required by default**: calling `process_inbox_activity`
 (or `InboxProcessor.process`) without request headers raises
@@ -1217,16 +1219,34 @@ Verification is **required by default**: calling `process_inbox_activity`
 `skip_verification=True` when processing activities outside an HTTP
 context (tests, replayed queues) — the opt-out must be explicit.
 
+**Forwarded activities.** A third-party server may re-deliver an
+activity it received — Mastodon does this for replies to local posts
+and for boosts, signing the delivery with the *local* account's key
+while `activity.actor` is the original author. Such deliveries are
+accepted when the activity carries an embedded proof made by the
+claimed actor:
+
+- an **LD-Signature** (`signature.type = RsaSignature2017`) — the
+  legacy Linked-Data Signature Mastodon still attaches to every
+  outgoing activity, verified through URDNA2015 canonicalization
+  against the bundled `https://w3id.org/identity/v1` context (the
+  context's origin, `web-payments.org`, is unreachable from a growing
+  number of networks, so pubby ships a copy of the frozen document);
+- a **FEP-8b32 Object Integrity Proof** (`proof.type =
+  DataIntegrityProof`, cryptosuite `eddsa-jcs-2022`) — Ed25519 over
+  RFC 8785 JCS canonicalizations (`mldsa44-jcs-2024` is recognized
+  but not supported).
+
+In both cases the proof's key must be advertised by the claimed
+actor's document — the same anti-spoofing bar the direct-delivery
+path applies — so a forwarder cannot attribute an activity to an
+actor it does not control. Forwarded activities without a verifiable
+embedded proof are rejected, as before.
+
 **Relays.** Relays that wrap inbound activities in a relay-authored
 `Announce` (the LitePub/FEP-1b12 style, used by most relay software) work
 unchanged — the relay signs its own `Announce`, and the announced object
-is dereferenced from its origin. Relays that instead *forward* the
-original activity body signed with the relay's key are rejected: the
-HTTP signer does not match `activity.actor`. Mastodon accepts such
-forwarded payloads only when they carry a verifiable Linked Data
-signature (`RsaSignature2017`) by the claimed actor; pubby does not
-verify LD signatures, so forwarded content without an `Announce`
-wrapper is not supported.
+is dereferenced from its origin.
 
 ## API
 
@@ -1960,6 +1980,23 @@ from pubby.crypto import generate_rsa_keypair, export_private_key_pem, load_priv
 private_key, public_key = generate_rsa_keypair()
 pem = export_private_key_pem(private_key)
 private_key = load_private_key("/path/to/key.pem")
+```
+
+Embedded activity proofs (verified automatically on forwarded inbox
+deliveries; also usable directly):
+
+```python
+from pubby.crypto import (
+    verify_embedded_proof,   # LD-Signature first, then FEP-8b32
+    verify_ld_signature,     # RsaSignature2017
+    verify_integrity_proof,  # FEP-8b32 eddsa-jcs-2022
+    sign_ld_signature,
+    sign_integrity_proof,
+)
+
+verify_embedded_proof(activity, expected_actor, fetch_actor)
+signed = sign_ld_signature(activity, private_key, key_id)
+signed = sign_integrity_proof(activity, ed25519_private_key, key_id)
 ```
 
 ## Tests

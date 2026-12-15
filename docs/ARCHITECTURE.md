@@ -79,6 +79,7 @@ src/python/pubby/
 │
 ├── crypto/
 │   ├── _keys.py             # RSA key generation, import/export (PEM)
+│   ├── _proofs.py           # Embedded proofs: LD-Signature + FEP-8b32
 │   └── _signatures.py       # HTTP Signatures sign & verify (draft-cavage)
 │
 ├── handlers/
@@ -280,12 +281,13 @@ actor and object hosts.
 
 ### 8. Crypto — `pubby.crypto`
 
-Two internal modules, re-exported through `pubby.crypto.__init__`:
+Three internal modules, re-exported through `pubby.crypto.__init__`:
 
 | Module | Exposed API |
 |--------|-------------|
 | `_keys.py` | `generate_rsa_keypair()`, `load_private_key()`, `load_public_key()`, `load_any_public_key()`, `load_ed25519_private_key()`, `generate_ed25519_private_key()`, `export_private_key_pem()`, `export_public_key_pem()`, `ensure_private_key_file()` |
 | `_signatures.py` | `sign_request()`, `verify_request()`, `sign_request_rfc9421()`, `verify_request_rfc9421()`, `parse_signatures_rfc9421()`, `SignatureScheme` |
+| `_proofs.py` | `verify_embedded_proof()`, `verify_ld_signature()`, `verify_integrity_proof()`, `sign_ld_signature()`, `sign_integrity_proof()` — embedded activity proofs for forwarded activities (LD-Signature `RsaSignature2017`, FEP-8b32 `eddsa-jcs-2022`) |
 
 **Key management** uses the `cryptography` library directly (RSA 2048-bit,
 PKCS#8 PEM).  No `httpsig` dependency.
@@ -378,12 +380,17 @@ by fetching the sender's public key (with actor caching), and binds the
 verified signer to the activity: the `keyId`'s actor must equal
 `activity.actor`, or the claimed actor's document must advertise the key
 (`publicKey.id == keyId`; `publicKey` may be a list).  Signer/actor
-mismatches raise `SignatureVerificationError`.  Verification is required
-unless `skip_verification=True` — calling `process()` without request
-headers raises rather than silently skipping the check.  Consequently,
-relays that forward the original activity body signed with the relay's
-key are rejected (pubby does not verify embedded Linked Data
-signatures); Announce-wrapped relayed content is unaffected.  When
+mismatches raise `SignatureVerificationError` *unless* the activity
+carries an embedded proof that establishes the claimed actor's
+authorship — an LD-Signature (`RsaSignature2017`, verified through
+URDNA2015 canonicalization against the bundled `identity/v1` context)
+or a FEP-8b32 Object Integrity Proof (`eddsa-jcs-2022`, Ed25519 over
+RFC 8785 JCS canonicalizations) — in which case the delivery is a
+*forward* (Mastodon re-delivers replies to local posts and boosts
+signed with the local account's key) and is accepted; see
+`pubby.crypto._proofs` / `pubby_sdk::crypto::proofs`.  Verification is
+required unless `skip_verification=True` — calling `process()` without
+request headers raises rather than silently skipping the check.  When
 `allowed_instances`/`blocked_instances` are configured, the activity's
 `actor` domain is checked first and rejected instances are dropped without
 any network call (see `pubby.moderation`).  When `strict_attribution` is
@@ -760,7 +767,8 @@ pubby.__init__
   │                             object content/duration helpers)
   ├── pubby.collections        (OrderedCollection/Page document helpers)
   ├── pubby.webfinger          (Mention, resolve_actor_url, extract_mentions)
-  ├── pubby.crypto             (_keys, _signatures)
+  ├── pubby.crypto             (_keys, _proofs, _signatures)
+  ├── pubby.jsonld             (URDNA2015 canonicalization, pyld loader)
   ├── pubby.client             (extract_actor_inbox, resolve_actor_inbox)
   ├── pubby.handlers           (ActivityPubHandler)
   │     ├── _handler.py
@@ -877,7 +885,8 @@ the storage layer.
 | `pubby.quotes` | `quotes` — quote field extraction, FEP-044f context/terms |
 | `pubby.collections` | `collections` — `OrderedCollection` helpers |
 | `pubby.content` | `content` — plain-text → HTML renderers, duration parsing |
-| `pubby.crypto` | `crypto` — RSA keys (`rsa` crate), HTTP Signatures |
+| `pubby.crypto` | `crypto` — RSA keys (`rsa` crate), HTTP Signatures, embedded activity proofs |
+| `pubby.jsonld` | `json_ld` — URDNA2015 canonicalization (`json-ld` + `rdf-canon` crates), bundled `identity/v1` context |
 | `pubby.webfinger` | `webfinger` — WebFinger lookup + mention resolution |
 | `pubby.client` | `client` — actor/inbox resolution with signed fetch |
 | `pubby.follows` | `follows` — pending follow-request accept/reject |

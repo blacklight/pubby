@@ -1,0 +1,298 @@
+{
+  "kind": "proof_verification",
+  "cases": [
+    {
+      "name": "ld_signature_valid",
+      "activity": {
+        "@context": {
+          "id": "@id",
+          "type": "@type",
+          "as": "https://www.w3.org/ns/activitystreams#",
+          "Note": "as:Note",
+          "Create": "as:Create",
+          "actor": {
+            "@id": "as:actor",
+            "@type": "@id"
+          },
+          "object": {
+            "@id": "as:object",
+            "@type": "@id"
+          },
+          "content": "as:content",
+          "attributedTo": {
+            "@id": "as:attributedTo",
+            "@type": "@id"
+          }
+        },
+        "id": "https://actors.example.com/activities/1",
+        "type": "Create",
+        "actor": "https://actors.example.com/alice",
+        "object": {
+          "id": "https://actors.example.com/notes/1",
+          "type": "Note",
+          "content": "Hello world",
+          "attributedTo": "https://actors.example.com/alice"
+        },
+        "signature": {
+          "type": "RsaSignature2017",
+          "creator": "https://actors.example.com/alice#main-key",
+          "created": "2026-12-15T23:24:33.937Z",
+          "expires": "2026-12-17T23:24:33.937Z",
+          "signatureValue": "lFvLxOT3NVLaaXKHHkNbf1yupJGjtXGZ7agZyAOLw9l5+118/ECdKZZTOk0beHYwXB/Qm0OO6fWzSG/Yuk7YrIB5Pp2XhlvIuNiDUqHng72YX0U2IK9KkF1lPlRCvLUaZAnBRMPw3v4p651tjdwg2g4dXaF2M+1CF8mrgEICJ8sJ1l8xnAN6MllR8Tk8e6XCuO5FE6s5Oqq5OjNFlKD8/8EkPUoqG28YCDZ13KgmqF//EhKphyu/eIhaQNfcEnHUE75NGPoFmOSQ7X0SWmVhYx96GOoTHyiQSCP9BhDkrcUDwDOWv6rBoJ5gHGMdj1Rrtbuxf1+jfIhYEBQDmA0HcQ=="
+        }
+      },
+      "expected_actor": "https://actors.example.com/alice",
+      "cached_actors": {
+        "https://actors.example.com/alice": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://actors.example.com/alice",
+          "type": "Person",
+          "publicKey": {
+            "id": "https://actors.example.com/alice#main-key",
+            "owner": "https://actors.example.com/alice",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+          }
+        }
+      },
+      "expected": "valid"
+    },
+    {
+      "name": "ld_signature_tampered",
+      "activity": {
+        "@context": {
+          "id": "@id",
+          "type": "@type",
+          "as": "https://www.w3.org/ns/activitystreams#",
+          "Note": "as:Note",
+          "Create": "as:Create",
+          "actor": {
+            "@id": "as:actor",
+            "@type": "@id"
+          },
+          "object": {
+            "@id": "as:object",
+            "@type": "@id"
+          },
+          "content": "as:content",
+          "attributedTo": {
+            "@id": "as:attributedTo",
+            "@type": "@id"
+          }
+        },
+        "id": "https://actors.example.com/activities/1",
+        "type": "Create",
+        "actor": "https://actors.example.com/alice",
+        "object": {
+          "id": "https://actors.example.com/notes/1",
+          "type": "Note",
+          "content": "tampered",
+          "attributedTo": "https://actors.example.com/alice"
+        },
+        "signature": {
+          "type": "RsaSignature2017",
+          "creator": "https://actors.example.com/alice#main-key",
+          "created": "2026-12-15T23:24:33.937Z",
+          "expires": "2026-12-17T23:24:33.937Z",
+          "signatureValue": "lFvLxOT3NVLaaXKHHkNbf1yupJGjtXGZ7agZyAOLw9l5+118/ECdKZZTOk0beHYwXB/Qm0OO6fWzSG/Yuk7YrIB5Pp2XhlvIuNiDUqHng72YX0U2IK9KkF1lPlRCvLUaZAnBRMPw3v4p651tjdwg2g4dXaF2M+1CF8mrgEICJ8sJ1l8xnAN6MllR8Tk8e6XCuO5FE6s5Oqq5OjNFlKD8/8EkPUoqG28YCDZ13KgmqF//EhKphyu/eIhaQNfcEnHUE75NGPoFmOSQ7X0SWmVhYx96GOoTHyiQSCP9BhDkrcUDwDOWv6rBoJ5gHGMdj1Rrtbuxf1+jfIhYEBQDmA0HcQ=="
+        }
+      },
+      "expected_actor": "https://actors.example.com/alice",
+      "cached_actors": {
+        "https://actors.example.com/alice": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://actors.example.com/alice",
+          "type": "Person",
+          "publicKey": {
+            "id": "https://actors.example.com/alice#main-key",
+            "owner": "https://actors.example.com/alice",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+          }
+        }
+      },
+      "expected": "invalid"
+    },
+    {
+      "name": "ld_signature_foreign_creator",
+      "activity": {
+        "@context": {
+          "id": "@id",
+          "type": "@type",
+          "as": "https://www.w3.org/ns/activitystreams#",
+          "Note": "as:Note",
+          "Create": "as:Create",
+          "actor": {
+            "@id": "as:actor",
+            "@type": "@id"
+          },
+          "object": {
+            "@id": "as:object",
+            "@type": "@id"
+          },
+          "content": "as:content",
+          "attributedTo": {
+            "@id": "as:attributedTo",
+            "@type": "@id"
+          }
+        },
+        "id": "https://actors.example.com/activities/1",
+        "type": "Create",
+        "actor": "https://actors.example.com/alice",
+        "object": {
+          "id": "https://actors.example.com/notes/1",
+          "type": "Note",
+          "content": "Hello world",
+          "attributedTo": "https://actors.example.com/alice"
+        },
+        "signature": {
+          "type": "RsaSignature2017",
+          "creator": "https://evil.example/users/attacker#main-key",
+          "created": "2026-12-15T23:24:33.941Z",
+          "expires": "2026-12-17T23:24:33.941Z",
+          "signatureValue": "gcNbnP+ri600/ng8vH/3khbAUVm4aEfLggk6f20nm+JAwy5dZ7+X6yYxl1qM3VPp9bvcj5/THq6jqSsN+D1t8LJtxbaX6c6ddGpF6ccQAb5bG8zMcZKjlfOALosZOxVQv1yJGbQn7IP65vGOgJcRIcMW9weDE4acBByXWPel1u7z6fepA5/+ths/Z21Wi3LskbIkkAVHju83u0Uu7kF+boI1v9is5pCqQ2s+/wDBaJLYo3bXP0MzJVrVhlMS6+sIb9jNYKnWzu94B9xX8rDp7D49xlEG1XmlwruC/jAxFt0yMAXIaHqn+2sFC7vlKmyCZxfS9AwJgOWEtjpK3/FYdw=="
+        }
+      },
+      "expected_actor": "https://actors.example.com/alice",
+      "cached_actors": {
+        "https://actors.example.com/alice": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://actors.example.com/alice",
+          "type": "Person",
+          "publicKey": {
+            "id": "https://actors.example.com/alice#main-key",
+            "owner": "https://actors.example.com/alice",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+          }
+        },
+        "https://evil.example/users/attacker": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://evil.example/users/attacker",
+          "type": "Person",
+          "publicKey": {
+            "id": "https://evil.example/users/attacker#main-key",
+            "owner": "https://evil.example/users/attacker",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm4XgUhpcgbEmD/z5ljRP\nd96f9qEfVJKx4FrcFODmri7Y52Bb7zCq/VcOF/aAEGZ4gLRHMZx5JP3lQYDsyIon\nAHC662fHBxkIoQwLzq7ogKfgTFB9/Y4ZtYJQxA+Cmw70SaNbqjkbL/B/eTFGZicF\n1vZSu6ici6Tfjp/QVQgNdeeIrcGycJJEzzI0cZW6oPIFjSSZJzM5h2us2IF+Om7k\nml4KRJEsR2ej+jSveyiUwIqiH4uIKcUYKfFvr/v/dPcWDo2np2XgxRUkA7L8LxCt\n4g+Z+J4hbV2wY3yMDM2hy9J1AAbK4XqeZ5xfs7T8pUaqJT8U3cbODR/pzEyuDDMg\ncwIDAQAB\n-----END PUBLIC KEY-----\n"
+          }
+        }
+      },
+      "expected": "invalid"
+    },
+    {
+      "name": "integrity_proof_valid",
+      "activity": {
+        "@context": {
+          "id": "@id",
+          "type": "@type",
+          "as": "https://www.w3.org/ns/activitystreams#",
+          "Note": "as:Note",
+          "Create": "as:Create",
+          "actor": {
+            "@id": "as:actor",
+            "@type": "@id"
+          },
+          "object": {
+            "@id": "as:object",
+            "@type": "@id"
+          },
+          "content": "as:content",
+          "attributedTo": {
+            "@id": "as:attributedTo",
+            "@type": "@id"
+          }
+        },
+        "id": "https://actors.example.com/activities/1",
+        "type": "Create",
+        "actor": "https://actors.example.com/alice",
+        "object": {
+          "id": "https://actors.example.com/notes/1",
+          "type": "Note",
+          "content": "Hello world",
+          "attributedTo": "https://actors.example.com/alice"
+        },
+        "proof": {
+          "type": "DataIntegrityProof",
+          "cryptosuite": "eddsa-jcs-2022",
+          "verificationMethod": "https://actors.example.com/alice#ed25519-key",
+          "proofPurpose": "assertionMethod",
+          "created": "2026-12-15T23:24:33.942Z",
+          "proofValue": "zPEhndCeXrKZUwErKxnSUgf2kdqydELgu45zUuPJYEctHPjpJdsjaxQTFVc3sNkJggDQFr3wbD3yB9Xw96SGsZDk"
+        }
+      },
+      "expected_actor": "https://actors.example.com/alice",
+      "cached_actors": {
+        "https://actors.example.com/alice": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://actors.example.com/alice",
+          "type": "Person",
+          "assertionMethod": [
+            {
+              "id": "https://actors.example.com/alice#ed25519-key",
+              "type": "Multikey",
+              "controller": "https://actors.example.com/alice",
+              "publicKeyMultibase": "z6MkpWeZEHE5yhoDZuE7Mxs9GRrspCJjjWtKi5wiW8E2Wd9Q"
+            }
+          ]
+        }
+      },
+      "expected": "valid"
+    },
+    {
+      "name": "integrity_proof_tampered",
+      "activity": {
+        "@context": {
+          "id": "@id",
+          "type": "@type",
+          "as": "https://www.w3.org/ns/activitystreams#",
+          "Note": "as:Note",
+          "Create": "as:Create",
+          "actor": {
+            "@id": "as:actor",
+            "@type": "@id"
+          },
+          "object": {
+            "@id": "as:object",
+            "@type": "@id"
+          },
+          "content": "as:content",
+          "attributedTo": {
+            "@id": "as:attributedTo",
+            "@type": "@id"
+          }
+        },
+        "id": "https://actors.example.com/activities/1",
+        "type": "Create",
+        "actor": "https://actors.example.com/alice",
+        "object": {
+          "id": "https://actors.example.com/notes/1",
+          "type": "Note",
+          "content": "tampered",
+          "attributedTo": "https://actors.example.com/alice"
+        },
+        "proof": {
+          "type": "DataIntegrityProof",
+          "cryptosuite": "eddsa-jcs-2022",
+          "verificationMethod": "https://actors.example.com/alice#ed25519-key",
+          "proofPurpose": "assertionMethod",
+          "created": "2026-12-15T23:24:33.942Z",
+          "proofValue": "zPEhndCeXrKZUwErKxnSUgf2kdqydELgu45zUuPJYEctHPjpJdsjaxQTFVc3sNkJggDQFr3wbD3yB9Xw96SGsZDk"
+        }
+      },
+      "expected_actor": "https://actors.example.com/alice",
+      "cached_actors": {
+        "https://actors.example.com/alice": {
+          "@context": "https://w3id.org/security/v1",
+          "id": "https://actors.example.com/alice",
+          "type": "Person",
+          "assertionMethod": [
+            {
+              "id": "https://actors.example.com/alice#ed25519-key",
+              "type": "Multikey",
+              "controller": "https://actors.example.com/alice",
+              "publicKeyMultibase": "z6MkpWeZEHE5yhoDZuE7Mxs9GRrspCJjjWtKi5wiW8E2Wd9Q"
+            }
+          ]
+        }
+      },
+      "expected": "invalid"
+    }
+  ]
+}

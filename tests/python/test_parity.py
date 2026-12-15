@@ -101,9 +101,29 @@ def _run_case(kind, case):
             return handler.get_actor_document()
     if kind == "inbox_interaction":
         return _run_inbox_case(case)
+    if kind == "proof_verification":
+        return _run_proof_case(case)
     if kind == "activity_vocabulary":
         return _run_vocabulary_case(case)
     raise AssertionError(f"unknown fixture kind: {kind}")
+
+
+def _run_proof_case(case):
+    """Verify the case's embedded proof against the pre-seeded actor
+    documents and return ``"valid"``/``"invalid"``."""
+    from pubby.crypto import verify_embedded_proof
+    from pubby._exceptions import ActivityPubError
+
+    cached = case.get("cached_actors", {})
+
+    def fetch_actor(actor_id):
+        return cached.get(actor_id)
+
+    try:
+        verify_embedded_proof(case["activity"], case["expected_actor"], fetch_actor)
+        return "valid"
+    except ActivityPubError:
+        return "invalid"
 
 
 def _run_inbox_case(case):
