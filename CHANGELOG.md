@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `crypto`: Dual-signed activities (an LD-Signature and a FEP-8b32
+  integrity proof on the same document, the Hubzilla style) now
+  verify — each embedded proof covers the bare activity, so the other
+  proof member is stripped before verification, as Mastodon does; the
+  proof's own `@context` is also handled per VC-DI-EdDSA §4.2
+  ([`e2ceddd`](https://git.platypush.tech/blacklight/pubby/commit/e2cedddedceb8ddfd483318df5da40c08e665dd9)).
+
 ## 0.7.6
 
 ### Fixed
