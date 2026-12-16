@@ -489,6 +489,32 @@ pub fn verify_integrity_proof(
     let mut unsecured = activity.clone();
     if let Some(map) = unsecured.as_object_mut() {
         map.remove("proof");
+        // A dual-signed activity (LD-Signature + integrity proof, the
+        // Hubzilla style) carries each proof over the bare document —
+        // strip the other proof too, the way Mastodon verifies
+        // FEP-8b32 proofs on `original_json.without("signature")`.
+        map.remove("signature");
+    }
+    // VC-DI-EdDSA §4.2 (Mastodon parity): when the proof pins its own
+    // `@context`, the document must extend it, and the document is
+    // canonicalized with exactly the proof's context.
+    if let Some(proof_context) = proof_options.get("@context") {
+        let matches = unsecured
+            .get("@context")
+            .and_then(Value::as_array)
+            .zip(proof_context.as_array())
+            .is_some_and(|(doc_ctx, proof_ctx)| {
+                doc_ctx.len() >= proof_ctx.len() && doc_ctx[..proof_ctx.len()] == proof_ctx[..]
+            });
+        if !matches {
+            return Err(ActivityPubError::SignatureVerification(format!(
+                "integrity proof by {verification_method}: document @context \
+                 does not extend the proof @context"
+            )));
+        }
+        if let Some(map) = unsecured.as_object_mut() {
+            map.insert("@context".into(), proof_context.clone());
+        }
     }
     let config_digest: [u8; 32] = Sha256::digest(jcs::canonicalize(&proof_options)?).into();
     let transformed_digest: [u8; 32] = Sha256::digest(jcs::canonicalize(&unsecured)?).into();

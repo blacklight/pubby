@@ -407,6 +407,29 @@ def verify_integrity_proof(
     # without its ``proof``.
     proof_options = {k: v for k, v in proof.items() if k != "proofValue"}
     unsecured = {k: v for k, v in activity.items() if k != "proof"}
+    # A dual-signed activity (LD-Signature + integrity proof, the
+    # Hubzilla style) carries each proof over the bare document —
+    # strip the other proof too, the way Mastodon verifies FEP-8b32
+    # proofs on ``original_json.without("signature")``.
+    unsecured.pop("signature", None)
+    # VC-DI-EdDSA §4.2 (Mastodon parity): when the proof pins its own
+    # ``@context``, the document must extend it, and the document is
+    # canonicalized with exactly the proof's context.
+    proof_context = proof_options.get("@context")
+    if proof_context is not None:
+        doc_context = unsecured.get("@context")
+        extends = (
+            isinstance(doc_context, list)
+            and isinstance(proof_context, list)
+            and len(doc_context) >= len(proof_context)
+            and doc_context[: len(proof_context)] == proof_context
+        )
+        if not extends:
+            raise SignatureVerificationError(
+                f"integrity proof by {verification_method}: document "
+                f"@context does not extend the proof @context"
+            )
+        unsecured["@context"] = proof_context
     config_digest = hashlib.sha256(jcs_canonicalize(proof_options)).digest()
     transformed_digest = hashlib.sha256(jcs_canonicalize(unsecured)).digest()
     to_be_verified = config_digest + transformed_digest
