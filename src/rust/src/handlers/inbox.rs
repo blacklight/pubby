@@ -515,7 +515,7 @@ impl InboxProcessor {
 
         if let Some(expected) = expected_actor {
             if expected != actor_url {
-                self.verify_actor_binding(&key_id, &expected, body)?;
+                self.verify_actor_binding(&key_id, expected, body)?;
             }
         }
 

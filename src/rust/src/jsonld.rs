@@ -193,8 +193,8 @@ pub fn canonicalize_with(value: &serde_json::Value, loader: &ContextLoader) -> R
     for quad in &quads {
         dataset.insert(to_oxrdf_quad(quad).as_ref());
     }
-    Ok(rdf_canon::canonicalize(&dataset)
-        .map_err(|e| ActivityPubError::General(format!("canonicalization failed: {e}")))?)
+    rdf_canon::canonicalize(&dataset)
+        .map_err(|e| ActivityPubError::General(format!("canonicalization failed: {e}")))
 }
 
 fn to_oxrdf_quad(quad: &rdf_syntax::Quad<rdf_syntax::Term>) -> oxrdf::Quad {
@@ -225,16 +225,16 @@ fn to_oxrdf_quad(quad: &rdf_syntax::Quad<rdf_syntax::Term>) -> oxrdf::Quad {
         }
     }
 
-    let subject = match term(&quad.subject()) {
+    let subject = match term(quad.subject()) {
         oxrdf::Term::NamedNode(n) => oxrdf::NamedOrBlankNode::NamedNode(n),
         oxrdf::Term::BlankNode(b) => oxrdf::NamedOrBlankNode::BlankNode(b),
         oxrdf::Term::Literal(_) => unreachable!("quad subjects cannot be literals"),
     };
-    let predicate = match term(&quad.predicate()) {
+    let predicate = match term(quad.predicate()) {
         oxrdf::Term::NamedNode(n) => n,
         _ => unreachable!("quad predicates cannot be blank nodes or literals"),
     };
-    let object = term(&quad.object());
+    let object = term(quad.object());
     let graph_name = match quad.graph() {
         Some(rdf_syntax::Term::BlankId(b)) => {
             oxrdf::GraphName::BlankNode(oxrdf::BlankNode::new_unchecked(b.as_str()))
