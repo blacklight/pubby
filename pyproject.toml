@@ -43,7 +43,7 @@ build-backend = "setuptools.build_meta"
 package-dir = {"" = "src/python"}
 
 [tool.setuptools.package-data]
-pubby = ["templates/*.html"]
+pubby = ["templates/*.html", "contexts/*.jsonld"]
 
 [tool.setuptools.packages.find]
 where = ["src/python"]
