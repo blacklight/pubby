@@ -177,14 +177,23 @@ mod tests {
         assert_eq!(canonicalize(&json!(-1)).unwrap(), "-1");
         assert_eq!(canonicalize(&json!(1.0)).unwrap(), "1");
         assert_eq!(canonicalize(&json!(1.00000)).unwrap(), "1");
-        assert_eq!(canonicalize(&json!(9007199254740992.0)).unwrap(), "9007199254740992");
-        assert_eq!(canonicalize(&json!(9007199254740991i64)).unwrap(), "9007199254740991");
+        assert_eq!(
+            canonicalize(&json!(9007199254740992.0)).unwrap(),
+            "9007199254740992"
+        );
+        assert_eq!(
+            canonicalize(&json!(9007199254740991i64)).unwrap(),
+            "9007199254740991"
+        );
         assert_eq!(canonicalize(&json!(1e21)).unwrap(), "1e+21");
         assert_eq!(canonicalize(&json!(1e-7)).unwrap(), "1e-7");
         assert_eq!(canonicalize(&json!(1.5e-7)).unwrap(), "1.5e-7");
         assert_eq!(canonicalize(&json!(1e-6)).unwrap(), "0.000001");
         assert_eq!(canonicalize(&json!(123.456)).unwrap(), "123.456");
-        assert_eq!(canonicalize(&json!(333333333.33333329)).unwrap(), "333333333.3333333");
+        assert_eq!(
+            canonicalize(&json!(333333333.33333329)).unwrap(),
+            "333333333.3333333"
+        );
         assert_eq!(canonicalize(&json!(-0.0)).unwrap(), "0");
         assert_eq!(canonicalize(&json!(1e20)).unwrap(), "100000000000000000000");
         assert_eq!(canonicalize(&json!(1e-27)).unwrap(), "1e-27");
@@ -192,9 +201,18 @@ mod tests {
 
     #[test]
     fn string_escaping() {
-        assert_eq!(canonicalize(&json!("we \u{2764} Rust")).unwrap(), "\"we ❤ Rust\"");
-        assert_eq!(canonicalize(&json!("\u{8}\u{9}\u{A}\u{C}\u{D}\"\u{5C}")).unwrap(), "\"\\b\\t\\n\\f\\r\\\"\\\\\"");
-        assert_eq!(canonicalize(&json!("\u{1}\u{1f}")).unwrap(), "\"\\u0001\\u001f\"");
+        assert_eq!(
+            canonicalize(&json!("we \u{2764} Rust")).unwrap(),
+            "\"we ❤ Rust\""
+        );
+        assert_eq!(
+            canonicalize(&json!("\u{8}\u{9}\u{A}\u{C}\u{D}\"\u{5C}")).unwrap(),
+            "\"\\b\\t\\n\\f\\r\\\"\\\\\""
+        );
+        assert_eq!(
+            canonicalize(&json!("\u{1}\u{1f}")).unwrap(),
+            "\"\\u0001\\u001f\""
+        );
         assert_eq!(canonicalize(&json!("\u{7f}")).unwrap(), "\"\u{7f}\"");
     }
 
@@ -204,10 +222,7 @@ mod tests {
         // surrogate lead 0xD800 < 0xFFFD) but *before* it in UTF-8 byte
         // order — the canonical JCS order is the UTF-16 one.
         let doc = json!({"m": 1, "\u{FFFD}": 2, "\u{10000}": 3});
-        assert_eq!(
-            canonicalize(&doc).unwrap(),
-            "{\"m\":1,\"𐀀\":3,\"�\":2}"
-        );
+        assert_eq!(canonicalize(&doc).unwrap(), "{\"m\":1,\"𐀀\":3,\"�\":2}");
     }
 
     #[test]

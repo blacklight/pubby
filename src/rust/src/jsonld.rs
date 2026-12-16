@@ -57,16 +57,21 @@ impl ContextLoader {
             source: None,
             document: to_json_syntax(value)?,
         };
-        self.cache.lock().unwrap().insert(url.to_string(), Some(doc));
+        self.cache
+            .lock()
+            .unwrap()
+            .insert(url.to_string(), Some(doc));
         Ok(())
     }
 
     fn bundled_identity_document() -> Result<JsonLdDocument> {
         let value: serde_json::Value = serde_json::from_str(IDENTITY_CONTEXT_DOC)?;
         Ok(JsonLdDocument {
-            url: Some(IriBuf::from_string(IDENTITY_CONTEXT.to_string()).map_err(|e| {
-                ActivityPubError::General(format!("invalid bundled context IRI: {e}"))
-            })?),
+            url: Some(
+                IriBuf::from_string(IDENTITY_CONTEXT.to_string()).map_err(|e| {
+                    ActivityPubError::General(format!("invalid bundled context IRI: {e}"))
+                })?,
+            ),
             content_type: None,
             context_url: None,
             profile: Default::default(),
@@ -87,8 +92,7 @@ impl JsonLdLoader for ContextLoader {
         let iri_buf = IriBuf::from_string(url_str.clone()).map_err(|e| {
             // `url` is a validated IRI, so re-parsing cannot fail; the
             // fallback only satisfies the error constructor.
-            let fallback =
-                IriBuf::from_string("urn:invalid".to_string()).expect("valid IRI");
+            let fallback = IriBuf::from_string("urn:invalid".to_string()).expect("valid IRI");
             json_ld::JsonLdLoadError::new(fallback, std::io::Error::other(e.to_string()))
         })?;
 
@@ -107,10 +111,14 @@ impl JsonLdLoader for ContextLoader {
         // is frozen — no fetch, no cache entry needed.
         let bare = url_str.trim_end_matches('/');
         if bare == IDENTITY_CONTEXT.trim_end_matches('/')
-            || bare == IDENTITY_CONTEXT.trim_end_matches('/').replace("https", "http")
+            || bare
+                == IDENTITY_CONTEXT
+                    .trim_end_matches('/')
+                    .replace("https", "http")
         {
-            let doc = Self::bundled_identity_document()
-                .map_err(|e| json_ld::JsonLdLoadError::new(iri_buf, std::io::Error::other(e.to_string())))?;
+            let doc = Self::bundled_identity_document().map_err(|e| {
+                json_ld::JsonLdLoadError::new(iri_buf, std::io::Error::other(e.to_string()))
+            })?;
             self.cache
                 .lock()
                 .unwrap()
@@ -151,7 +159,10 @@ impl JsonLdLoader for ContextLoader {
                     .insert(url_str, Some(doc.clone()));
                 Ok(doc)
             }
-            Err(e) => Err(json_ld::JsonLdLoadError::new(iri_buf, std::io::Error::other(e.to_string()))),
+            Err(e) => Err(json_ld::JsonLdLoadError::new(
+                iri_buf,
+                std::io::Error::other(e.to_string()),
+            )),
         }
     }
 }
@@ -182,7 +193,8 @@ pub fn canonicalize_with(value: &serde_json::Value, loader: &ContextLoader) -> R
     for quad in &quads {
         dataset.insert(to_oxrdf_quad(quad).as_ref());
     }
-    Ok(rdf_canon::canonicalize(&dataset).map_err(|e| ActivityPubError::General(format!("canonicalization failed: {e}")))?)
+    Ok(rdf_canon::canonicalize(&dataset)
+        .map_err(|e| ActivityPubError::General(format!("canonicalization failed: {e}")))?)
 }
 
 fn to_oxrdf_quad(quad: &rdf_syntax::Quad<rdf_syntax::Term>) -> oxrdf::Quad {
@@ -196,18 +208,18 @@ fn to_oxrdf_quad(quad: &rdf_syntax::Quad<rdf_syntax::Term>) -> oxrdf::Quad {
                     oxrdf::Term::NamedNode(oxrdf::NamedNode::new_unchecked(iri.as_str()))
                 }
                 rdf_syntax::GroundTerm::Literal(lit) => match &lit.r#type {
-                    rdf_syntax::LiteralType::Any(iri) => oxrdf::Term::Literal(
-                        oxrdf::Literal::new_typed_literal(
+                    rdf_syntax::LiteralType::Any(iri) => {
+                        oxrdf::Term::Literal(oxrdf::Literal::new_typed_literal(
                             lit.value.clone(),
                             oxrdf::NamedNode::new_unchecked(iri.as_str()),
-                        ),
-                    ),
-                    rdf_syntax::LiteralType::LangString(lang) => oxrdf::Term::Literal(
-                        oxrdf::Literal::new_language_tagged_literal_unchecked(
+                        ))
+                    }
+                    rdf_syntax::LiteralType::LangString(lang) => {
+                        oxrdf::Term::Literal(oxrdf::Literal::new_language_tagged_literal_unchecked(
                             lit.value.clone(),
                             lang.as_str(),
-                        ),
-                    ),
+                        ))
+                    }
                 },
             },
         }

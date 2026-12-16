@@ -66,7 +66,10 @@ fn key_entries(actor: &Value) -> Vec<&Value> {
             _ => Vec::new(),
         }
     }
-    KEY_SLOTS.iter().flat_map(|slot| entries(actor.get(slot))).collect()
+    KEY_SLOTS
+        .iter()
+        .flat_map(|slot| entries(actor.get(slot)))
+        .collect()
 }
 
 /// The advertised key entry whose `id` is `key_id`.
@@ -233,9 +236,7 @@ pub fn verify_embedded_proof(
     fetch_actor: &dyn Fn(&str) -> Option<Value>,
     context_loader: &ContextLoader,
 ) -> Result<()> {
-    let has_ld_signature = activity
-        .get("signature")
-        .is_some_and(Value::is_object);
+    let has_ld_signature = activity.get("signature").is_some_and(Value::is_object);
     let has_integrity_proof = activity.get("proof").is_some_and(Value::is_object);
 
     let mut first_error = ActivityPubError::SignatureVerification(
@@ -315,9 +316,7 @@ pub fn verify_ld_signature(
                 .and_then(entry_pem)
                 .map(String::from)
         })
-        .or_else(|| {
-            fetch_actor(key_document_url(creator)).and_then(|doc| standalone_key_pem(&doc))
-        })
+        .or_else(|| fetch_actor(key_document_url(creator)).and_then(|doc| standalone_key_pem(&doc)))
         .ok_or_else(|| {
             ActivityPubError::SignatureVerification(format!(
                 "no public key found for LD-Signature creator {creator}"
@@ -354,9 +353,7 @@ pub fn verify_ld_signature(
     })?;
     verifying_key
         .verify(to_be_verified.as_bytes(), &signature)
-        .map_err(|_| {
-            ActivityPubError::SignatureVerification("LD-Signature did not verify".into())
-        })
+        .map_err(|_| ActivityPubError::SignatureVerification("LD-Signature did not verify".into()))
 }
 
 /// Verify an embedded FEP-8b32 Object Integrity Proof
@@ -401,7 +398,9 @@ pub fn verify_integrity_proof(
         .and_then(Value::as_str)
         .filter(|vm| !vm.is_empty())
         .ok_or_else(|| {
-            ActivityPubError::SignatureVerification("integrity proof has no verificationMethod".into())
+            ActivityPubError::SignatureVerification(
+                "integrity proof has no verificationMethod".into(),
+            )
         })?;
     let proof_value = proof
         .get("proofValue")
@@ -445,8 +444,9 @@ pub fn verify_integrity_proof(
                 "no Ed25519 key found for verification method {verification_method}"
             ))
         })?;
-    let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|e| ActivityPubError::SignatureVerification(format!("invalid Ed25519 key: {e}")))?;
+    let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&key_bytes).map_err(|e| {
+        ActivityPubError::SignatureVerification(format!("invalid Ed25519 key: {e}"))
+    })?;
 
     // To-be-signed: SHA-256 of the JCS proof configuration (proof
     // without `proofValue`) followed by SHA-256 of the JCS document
@@ -468,11 +468,14 @@ pub fn verify_integrity_proof(
     let sig_bytes = decode_proof_value(proof_value).ok_or_else(|| {
         ActivityPubError::SignatureVerification("integrity proof value is not decodable".into())
     })?;
-    let signature = ed25519_dalek::Signature::from_slice(&sig_bytes)
-        .map_err(|e| ActivityPubError::SignatureVerification(format!("invalid proof value: {e}")))?;
-    verifying_key.verify(&to_be_verified, &signature).map_err(|_| {
-        ActivityPubError::SignatureVerification("integrity proof did not verify".into())
-    })
+    let signature = ed25519_dalek::Signature::from_slice(&sig_bytes).map_err(|e| {
+        ActivityPubError::SignatureVerification(format!("invalid proof value: {e}"))
+    })?;
+    verifying_key
+        .verify(&to_be_verified, &signature)
+        .map_err(|_| {
+            ActivityPubError::SignatureVerification("integrity proof did not verify".into())
+        })
 }
 
 /// Decode a `proofValue` multibase string (base58btc `z` form).
@@ -517,14 +520,16 @@ pub fn sign_ld_signature(
         "expires": expires,
         "@context": jsonld::IDENTITY_CONTEXT,
     });
-    let options_hash = sha256_hex(&jsonld::canonicalize_with(&options_for_hash, context_loader)?)?;
+    let options_hash = sha256_hex(&jsonld::canonicalize_with(
+        &options_for_hash,
+        context_loader,
+    )?)?;
     let document_hash = sha256_hex(&jsonld::canonicalize_with(activity, context_loader)?)?;
     let to_be_signed = format!("{options_hash}{document_hash}");
 
     let signing_key = rsa::pkcs1v15::SigningKey::<Sha256>::new(private_key.clone());
     let signature = signing_key.sign(to_be_signed.as_bytes());
-    let signature_value =
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature_value = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
 
     let mut signed = activity.clone();
     if let Some(map) = signed.as_object_mut() {
@@ -585,7 +590,9 @@ mod tests {
     use serde_json::json;
 
     fn offline_loader() -> ContextLoader {
-        let loader = ContextLoader::new(crate::http::HttpClient::new(std::time::Duration::from_secs(10)));
+        let loader = ContextLoader::new(crate::http::HttpClient::new(
+            std::time::Duration::from_secs(10),
+        ));
         loader
             .preseed(
                 "https://www.w3.org/ns/activitystreams",
@@ -737,9 +744,12 @@ mod tests {
         let actor_doc = ed25519_actor_doc(actor_id, &signing_key.verifying_key());
         let fetch = |_id: &str| Some(actor_doc.clone());
 
-        let signed =
-            sign_integrity_proof(&test_activity(), &signing_key, &format!("{actor_id}#ed25519-key"))
-                .unwrap();
+        let signed = sign_integrity_proof(
+            &test_activity(),
+            &signing_key,
+            &format!("{actor_id}#ed25519-key"),
+        )
+        .unwrap();
         assert!(signed.get("proof").is_some());
 
         verify_integrity_proof(&signed, actor_id, &fetch).unwrap();
@@ -752,9 +762,12 @@ mod tests {
         let actor_doc = ed25519_actor_doc(actor_id, &signing_key.verifying_key());
         let fetch = |_id: &str| Some(actor_doc.clone());
 
-        let signed =
-            sign_integrity_proof(&test_activity(), &signing_key, &format!("{actor_id}#ed25519-key"))
-                .unwrap();
+        let signed = sign_integrity_proof(
+            &test_activity(),
+            &signing_key,
+            &format!("{actor_id}#ed25519-key"),
+        )
+        .unwrap();
         let mut tampered = signed.clone();
         tampered["object"]["content"] = json!("tampered");
         assert!(verify_integrity_proof(&tampered, actor_id, &fetch).is_err());
@@ -806,7 +819,12 @@ mod tests {
     fn verify_embedded_proof_requires_a_proof() {
         let loader = offline_loader();
         let fetch = |_id: &str| None::<Value>;
-        let err = verify_embedded_proof(&test_activity(), "https://example.com/users/alice", &fetch, &loader);
+        let err = verify_embedded_proof(
+            &test_activity(),
+            "https://example.com/users/alice",
+            &fetch,
+            &loader,
+        );
         assert!(err.is_err());
     }
 
