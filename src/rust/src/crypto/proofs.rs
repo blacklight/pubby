@@ -205,7 +205,7 @@ fn base58btc_encode(bytes: &[u8]) -> String {
 
 /// Whether an `expires` timestamp, when present, is still in the
 /// future.
-fn not_expired(options: &Value) -> Result<()> {
+fn not_expired(options: &Value, what: &str) -> Result<()> {
     match options.get("expires").and_then(Value::as_str) {
         None => Ok(()),
         Some(expires) => {
@@ -215,9 +215,9 @@ fn not_expired(options: &Value) -> Result<()> {
                 ))
             })?;
             if expires.with_timezone(&Utc) < Utc::now() {
-                return Err(ActivityPubError::SignatureVerification(
-                    "embedded proof has expired".into(),
-                ));
+                return Err(ActivityPubError::SignatureVerification(format!(
+                    "{what} has expired"
+                )));
             }
             Ok(())
         }
@@ -291,7 +291,7 @@ pub fn verify_ld_signature(
         .ok_or_else(|| {
             ActivityPubError::SignatureVerification("LD-Signature has no signatureValue".into())
         })?;
-    not_expired(signature)?;
+    not_expired(signature, &format!("LD-Signature by {creator}"))?;
 
     // The creator's key must belong to the claimed actor.
     let actor_data = fetch_actor(expected_actor).ok_or_else(|| {
@@ -353,7 +353,11 @@ pub fn verify_ld_signature(
     })?;
     verifying_key
         .verify(to_be_verified.as_bytes(), &signature)
-        .map_err(|_| ActivityPubError::SignatureVerification("LD-Signature did not verify".into()))
+        .map_err(|_| {
+            ActivityPubError::SignatureVerification(format!(
+                "LD-Signature by {creator} did not verify (claimed actor: {expected_actor})"
+            ))
+        })
 }
 
 /// Verify an embedded FEP-8b32 Object Integrity Proof
@@ -408,7 +412,7 @@ pub fn verify_integrity_proof(
         .ok_or_else(|| {
             ActivityPubError::SignatureVerification("integrity proof has no proofValue".into())
         })?;
-    not_expired(proof)?;
+    not_expired(proof, &format!("integrity proof by {verification_method}"))?;
 
     // The verification method's key must belong to the claimed actor.
     let actor_data = fetch_actor(expected_actor).ok_or_else(|| {
@@ -474,7 +478,10 @@ pub fn verify_integrity_proof(
     verifying_key
         .verify(&to_be_verified, &signature)
         .map_err(|_| {
-            ActivityPubError::SignatureVerification("integrity proof did not verify".into())
+            ActivityPubError::SignatureVerification(format!(
+                "integrity proof by {verification_method} did not verify \
+                 (claimed actor: {expected_actor})"
+            ))
         })
 }
 

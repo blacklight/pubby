@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `crypto`: Proof-verification errors now include the proof creator key ID (or
+  verification method) and the claimed actor, making rejected forwarded
+  activities easier to diagnose (spoofing vs canonicalization differences).
+
 ## 0.7.3
 
 ### Added

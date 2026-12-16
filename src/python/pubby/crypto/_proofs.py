@@ -168,7 +168,7 @@ def _base58btc_encode(data: bytes) -> str:
     return "1" * leading_zeros + out[::-1].decode()
 
 
-def _not_expired(options: dict) -> None:
+def _not_expired(options: dict, what: str) -> None:
     """Raise when an ``expires`` timestamp is present and past."""
     expires = options.get("expires")
     if not expires:
@@ -177,7 +177,7 @@ def _not_expired(options: dict) -> None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     if parsed < datetime.now(timezone.utc):
-        raise SignatureVerificationError("embedded proof has expired")
+        raise SignatureVerificationError(f"{what} has expired")
 
 
 def _sha256_hex(data: str) -> str:
@@ -243,7 +243,7 @@ def verify_ld_signature(
     if not signature_value:
         raise SignatureVerificationError("LD-Signature has no signatureValue")
 
-    _not_expired(signature)
+    _not_expired(signature, f"LD-Signature by {creator}")
 
     # The creator's key must belong to the claimed actor.
     actor_data = fetch_actor(expected_actor)
@@ -295,7 +295,10 @@ def verify_ld_signature(
             hashes.SHA256(),
         )
     except InvalidSignature as e:
-        raise SignatureVerificationError("LD-Signature did not verify") from e
+        raise SignatureVerificationError(
+            f"LD-Signature by {creator} did not verify "
+            f"(claimed actor: {expected_actor})"
+        ) from e
 
 
 def verify_integrity_proof(
@@ -333,7 +336,7 @@ def verify_integrity_proof(
     if not proof_value:
         raise SignatureVerificationError("integrity proof has no proofValue")
 
-    _not_expired(proof)
+    _not_expired(proof, f"integrity proof by {verification_method}")
 
     # The verification method's key must belong to the claimed actor.
     actor_data = fetch_actor(expected_actor)
@@ -393,7 +396,10 @@ def verify_integrity_proof(
     try:
         public_key.verify(sig_bytes, to_be_verified)
     except InvalidSignature as e:
-        raise SignatureVerificationError("integrity proof did not verify") from e
+        raise SignatureVerificationError(
+            f"integrity proof by {verification_method} did not verify "
+            f"(claimed actor: {expected_actor})"
+        ) from e
     except ValueError as e:
         raise SignatureVerificationError(f"invalid proof value: {e}") from e
 
