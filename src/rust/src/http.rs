@@ -418,7 +418,7 @@ mod tests {
 
     fn fixed_length_response(body: &[u8]) -> Vec<u8> {
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let mut response = head.into_bytes();
@@ -428,7 +428,7 @@ mod tests {
 
     fn chunked_response(body: &[u8]) -> Vec<u8> {
         let mut response =
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
                 .to_vec();
         for chunk in body.chunks(1024 * 1024) {
             response.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn response_headers_are_collected() {
-        let mut raw = b"HTTP/1.1 200 OK\r\n".to_vec();
+        let mut raw = b"HTTP/1.1 200 OK\r\nConnection: close\r\n".to_vec();
         raw.extend_from_slice(b"Content-Type: application/json\r\n");
         raw.extend_from_slice(b"Link: <https://x/next>; rel=\"next\"\r\n");
         raw.extend_from_slice(b"Retry-After: 30\r\n");
@@ -487,7 +487,8 @@ mod tests {
     #[test]
     fn final_url_is_last_hop_after_redirect() {
         let redirect =
-            b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: /final\r\n\r\n".to_vec();
+            b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: /final\r\nConnection: close\r\n\r\n"
+                .to_vec();
         let (url, handle) = serve_sequence(vec![redirect, fixed_length_response(b"ok")]);
         let resp = relaxed_client().get(&url, &HashMap::new()).unwrap();
         handle.join().unwrap();
@@ -505,7 +506,9 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (b_url, b_handle) = serve_once_report_head(fixed_length_response(b"ok"), tx);
         let redirect =
-            format!("HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: {b_url}final\r\n\r\n")
+            format!(
+                "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: {b_url}final\r\nConnection: close\r\n\r\n"
+            )
                 .into_bytes();
         let (a_url, a_handle) = serve_once(redirect);
         let mut headers = HashMap::new();
