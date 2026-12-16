@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `crypto`: LD-Signatures whose `creator` is the bare actor URL (no
+  `#main-key` fragment — the PeerTube and Wafrn signing style) now
+  resolve to the actor's main key instead of being rejected as
+  "not owned", matching Mastodon's fragment-less `keyId` resolution;
+  forwarded PeerTube and Wafrn content is no longer dropped
+  ([`4d29f45`](https://git.platypush.tech/blacklight/pubby/commit/4d29f455b7949a64e33a083b20365877088c45b1)).
+
 ## 0.7.5
 
 ### Fixed
