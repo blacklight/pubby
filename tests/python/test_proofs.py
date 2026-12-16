@@ -156,6 +156,20 @@ def test_ld_signature_rejects_foreign_creator():
         verify_ld_signature(signed, actor_id, fetch)
 
 
+def test_ld_signature_accepts_fragment_less_creator():
+    """PeerTube signs LD-Signatures with the bare actor URL as
+    ``creator`` while the actor document advertises ``#main-key`` —
+    the fragment-less creator must resolve to the actor's main key
+    (Mastodon's ``keyId`` resolution)."""
+    private_key, _ = generate_rsa_keypair(2048)
+    actor_id = "https://tilvids.example/accounts/peertube"
+    actor_doc = rsa_actor_doc(actor_id, private_key)
+    fetch = lambda _id: actor_doc  # noqa: E731
+
+    signed = sign_ld_signature(sample_activity(), private_key, actor_id)
+    verify_ld_signature(signed, actor_id, fetch)
+
+
 def test_integrity_proof_round_trip():
     signing_key = generate_ed25519_private_key()
     actor_id = "https://example.com/users/alice"

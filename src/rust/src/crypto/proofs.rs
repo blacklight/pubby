@@ -107,15 +107,32 @@ fn standalone_key_pem(doc: &Value) -> Option<String> {
         .map(String::from)
 }
 
+/// The PEM of the actor's first advertised RSA key — the "main key"
+/// fallback for fragment-less `creator` key ids (PeerTube signs
+/// LD-Signatures with the bare actor URL as `creator`).
+fn first_advertised_pem(actor_data: &Value) -> Option<String> {
+    key_entries(actor_data)
+        .into_iter()
+        .find_map(|entry| entry_pem(entry).map(String::from))
+}
+
 /// Whether `key_id` is advertised by `actor_data` — either directly,
-/// or by the key's own document when that document *is* the actor's
-/// (standalone `CryptographicKey` documents, Multikey documents).
+/// by the key's own document when that document *is* the actor's
+/// (standalone `CryptographicKey` documents, Multikey documents), or
+/// by naming the actor itself: a creator whose document URL is the
+/// actor's id (PeerTube signs LD-Signatures with the bare actor URL as
+/// `creator`) is the actor's main key, the way Mastodon resolves a
+/// fragment-less `keyId`.
 fn key_belongs_to_actor(
     key_id: &str,
     actor_data: &Value,
     fetch_actor: &dyn Fn(&str) -> Option<Value>,
 ) -> bool {
     if key_entry_for(actor_data, key_id).is_some() {
+        return true;
+    }
+    let actor_id = actor_data.get("id").and_then(Value::as_str).unwrap_or("");
+    if !actor_id.is_empty() && key_document_url(key_id) == actor_id {
         return true;
     }
     // A standalone key document: its `owner`/`controller` must name
@@ -305,8 +322,11 @@ pub fn verify_ld_signature(
         )));
     }
 
-    // Resolve the creator's public key PEM: the advertised entry, or
-    // the creator key's own document.
+    // Resolve the creator's public key PEM: the advertised entry, the
+    // creator key's own document, or — when the creator names the
+    // actor itself (fragment-less `creator`) — the actor's main key.
+    let creator_names_actor =
+        key_document_url(creator) == actor_data.get("id").and_then(Value::as_str).unwrap_or("");
     let pem = key_entry_for(&actor_data, creator)
         .and_then(entry_pem)
         .map(String::from)
@@ -317,6 +337,13 @@ pub fn verify_ld_signature(
                 .map(String::from)
         })
         .or_else(|| fetch_actor(key_document_url(creator)).and_then(|doc| standalone_key_pem(&doc)))
+        .or_else(|| {
+            if creator_names_actor {
+                first_advertised_pem(&actor_data)
+            } else {
+                None
+            }
+        })
         .ok_or_else(|| {
             ActivityPubError::SignatureVerification(format!(
                 "no public key found for LD-Signature creator {creator}"
@@ -742,6 +769,24 @@ mod tests {
         )
         .unwrap();
         assert!(verify_ld_signature(&signed, actor_id, &fetch, &loader).is_err());
+    }
+
+    /// PeerTube signs LD-Signatures with the bare actor URL as
+    /// `creator` while the actor document advertises `#main-key` —
+    /// the fragment-less creator must resolve to the actor's main key
+    /// (Mastodon's `keyId` resolution).
+    #[test]
+    fn ld_signature_accepts_fragment_less_creator() {
+        let loader = offline_loader();
+        let (private_key, public_key) = crate::crypto::keys::generate_rsa_keypair(2048).unwrap();
+        let actor_id = "https://tilvids.example/accounts/peertube";
+        let actor_doc = rsa_actor_doc(actor_id, &public_key);
+        let fetch = |_id: &str| Some(actor_doc.clone());
+
+        let activity = test_activity();
+        let signed = sign_ld_signature(&activity, &private_key, actor_id, &loader).unwrap();
+
+        verify_ld_signature(&signed, actor_id, &fetch, &loader).unwrap();
     }
 
     #[test]

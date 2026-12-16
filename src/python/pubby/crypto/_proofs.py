@@ -88,13 +88,31 @@ def _key_document_url(key_id: str) -> str:
     return key_id.split("#", 1)[0]
 
 
+def _first_advertised_pem(actor_data: dict) -> Optional[str]:
+    """The PEM of the actor's first advertised RSA key — the "main
+    key" fallback for fragment-less ``creator`` key ids (PeerTube signs
+    LD-Signatures with the bare actor URL as ``creator``)."""
+    for entry in _key_entries(actor_data):
+        pem = _entry_pem(entry)
+        if pem:
+            return pem
+    return None
+
+
 def _key_belongs_to_actor(
     key_id: str, actor_data: dict, fetch_actor: Callable[[str], Optional[dict]]
 ) -> bool:
     """Whether *key_id* is advertised by *actor_data* — either
-    directly, or by the key's own document when that document *is* the
-    actor's (standalone ``CryptographicKey``/Multikey documents)."""
+    directly, by the key's own document when that document *is* the
+    actor's (standalone ``CryptographicKey``/Multikey documents), or by
+    naming the actor itself: a creator whose document URL is the
+    actor's id (PeerTube signs LD-Signatures with the bare actor URL as
+    ``creator``) is the actor's main key, the way Mastodon resolves a
+    fragment-less ``keyId``."""
     if _key_entry_for(actor_data, key_id) is not None:
+        return True
+    actor_id = actor_data.get("id") or ""
+    if actor_id and _key_document_url(key_id) == actor_id:
         return True
     doc_url = _key_document_url(key_id)
     if doc_url == key_id:
@@ -258,13 +276,17 @@ def verify_ld_signature(
             f"activity actor {expected_actor}"
         )
 
-    # Resolve the creator's public key PEM: the advertised entry, or
-    # the creator key's own document.
+    # Resolve the creator's public key PEM: the advertised entry, the
+    # creator key's own document, or — when the creator names the
+    # actor itself (fragment-less ``creator``) — the actor's main key.
+    creator_names_actor = _key_document_url(creator) == (actor_data.get("id") or "")
     pem = _entry_pem(_key_entry_for(actor_data, creator) or {})
     if not pem:
         key_doc = fetch_actor(_key_document_url(creator))
         if key_doc is not None:
             pem = _entry_pem(_key_entry_for(key_doc, creator) or {})
+    if not pem and creator_names_actor:
+        pem = _first_advertised_pem(actor_data)
     if not pem:
         raise SignatureVerificationError(
             f"no public key found for LD-Signature creator {creator}"
