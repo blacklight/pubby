@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- `tests`: Regenerate the parity fixture's LD-signature proofs with a
+  10-year expiry — the previous ones expired on 2026-12-17, making
+  `ld_signature_valid` fail everywhere
+  ([`b748632`](https://git.platypush.tech/blacklight/pubby/commit/b7486326f031e7a86ed21d1191fd29d7e0e3a186)).
+
 ## 0.7.8
 
 ### Added
