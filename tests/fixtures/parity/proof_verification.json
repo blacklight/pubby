@@ -36,9 +36,9 @@
         "signature": {
           "type": "RsaSignature2017",
           "creator": "https://actors.example.com/alice#main-key",
-          "created": "2026-12-15T23:24:33.937Z",
-          "expires": "2026-12-17T23:24:33.937Z",
-          "signatureValue": "lFvLxOT3NVLaaXKHHkNbf1yupJGjtXGZ7agZyAOLw9l5+118/ECdKZZTOk0beHYwXB/Qm0OO6fWzSG/Yuk7YrIB5Pp2XhlvIuNiDUqHng72YX0U2IK9KkF1lPlRCvLUaZAnBRMPw3v4p651tjdwg2g4dXaF2M+1CF8mrgEICJ8sJ1l8xnAN6MllR8Tk8e6XCuO5FE6s5Oqq5OjNFlKD8/8EkPUoqG28YCDZ13KgmqF//EhKphyu/eIhaQNfcEnHUE75NGPoFmOSQ7X0SWmVhYx96GOoTHyiQSCP9BhDkrcUDwDOWv6rBoJ5gHGMdj1Rrtbuxf1+jfIhYEBQDmA0HcQ=="
+          "created": "2026-12-24T13:30:23.559Z",
+          "expires": "2036-12-21T13:30:23.559Z",
+          "signatureValue": "XtxrSHKGjKSqH2DljwBB7VgzA3KNftXQux+4Qm1jklMfGnikfDmOPOTGKCTCzem76nz/oB/m7pV9auHwVaN0hF6OT8JdGNKIhExuiRCeOp6AK1fdO9S4OtYiOTFVBgiS4i25G2lLrwh8IVi/+gszALAa7uS4fhSzoWTnVuaOs7SsAHvM1mwoY48IprBlq8gWfbt7FGrrVqnRUocSLow+qHzew0hKUYA45M1U3KWkb3H9mDDtJ05m26Mzv5DdhfTp0i8YzvffFAE1JFWR5aXgHwI71w6jyyU5I2m9W1qmdG8WTMyfa/jVc55ocTJoSN91EPp3TDJeMjgO9rGZJjLCNw=="
         }
       },
       "expected_actor": "https://actors.example.com/alice",
@@ -91,9 +91,9 @@
         "signature": {
           "type": "RsaSignature2017",
           "creator": "https://actors.example.com/alice#main-key",
-          "created": "2026-12-15T23:24:33.937Z",
-          "expires": "2026-12-17T23:24:33.937Z",
-          "signatureValue": "lFvLxOT3NVLaaXKHHkNbf1yupJGjtXGZ7agZyAOLw9l5+118/ECdKZZTOk0beHYwXB/Qm0OO6fWzSG/Yuk7YrIB5Pp2XhlvIuNiDUqHng72YX0U2IK9KkF1lPlRCvLUaZAnBRMPw3v4p651tjdwg2g4dXaF2M+1CF8mrgEICJ8sJ1l8xnAN6MllR8Tk8e6XCuO5FE6s5Oqq5OjNFlKD8/8EkPUoqG28YCDZ13KgmqF//EhKphyu/eIhaQNfcEnHUE75NGPoFmOSQ7X0SWmVhYx96GOoTHyiQSCP9BhDkrcUDwDOWv6rBoJ5gHGMdj1Rrtbuxf1+jfIhYEBQDmA0HcQ=="
+          "created": "2026-12-24T13:30:23.559Z",
+          "expires": "2036-12-21T13:30:23.559Z",
+          "signatureValue": "XtxrSHKGjKSqH2DljwBB7VgzA3KNftXQux+4Qm1jklMfGnikfDmOPOTGKCTCzem76nz/oB/m7pV9auHwVaN0hF6OT8JdGNKIhExuiRCeOp6AK1fdO9S4OtYiOTFVBgiS4i25G2lLrwh8IVi/+gszALAa7uS4fhSzoWTnVuaOs7SsAHvM1mwoY48IprBlq8gWfbt7FGrrVqnRUocSLow+qHzew0hKUYA45M1U3KWkb3H9mDDtJ05m26Mzv5DdhfTp0i8YzvffFAE1JFWR5aXgHwI71w6jyyU5I2m9W1qmdG8WTMyfa/jVc55ocTJoSN91EPp3TDJeMjgO9rGZJjLCNw=="
         }
       },
       "expected_actor": "https://actors.example.com/alice",
@@ -146,9 +146,9 @@
         "signature": {
           "type": "RsaSignature2017",
           "creator": "https://evil.example/users/attacker#main-key",
-          "created": "2026-12-15T23:24:33.941Z",
-          "expires": "2026-12-17T23:24:33.941Z",
-          "signatureValue": "gcNbnP+ri600/ng8vH/3khbAUVm4aEfLggk6f20nm+JAwy5dZ7+X6yYxl1qM3VPp9bvcj5/THq6jqSsN+D1t8LJtxbaX6c6ddGpF6ccQAb5bG8zMcZKjlfOALosZOxVQv1yJGbQn7IP65vGOgJcRIcMW9weDE4acBByXWPel1u7z6fepA5/+ths/Z21Wi3LskbIkkAVHju83u0Uu7kF+boI1v9is5pCqQ2s+/wDBaJLYo3bXP0MzJVrVhlMS6+sIb9jNYKnWzu94B9xX8rDp7D49xlEG1XmlwruC/jAxFt0yMAXIaHqn+2sFC7vlKmyCZxfS9AwJgOWEtjpK3/FYdw=="
+          "created": "2026-12-24T13:30:23.562Z",
+          "expires": "2036-12-21T13:30:23.562Z",
+          "signatureValue": "JGF/4Qv94Krg5hbIuGuRi39ukfWCW0AchPl2BvVhUOFoqWbC6IGuu/tlb6TvtfgBLvruuF6ZfdBCZfCLHoDHJ27wmNU659moic6rAn0FAL8zSUg3vQw01Ba8hRl9dgXvvBGn/2ZspTSYxFm9s1N64DdQI+8ynnprnLDQFAvzcSQkqUk4MJWocxcXkUW6tJMoNlNxjXvLRySDqyFrDHqsva/ph3tzPn96Q3jyFtYQKxtUNXNfiwVYyCJN2iDzitW9WxGSmwpuCwLKvNDgF1cqra5yESPRQ/whqn5zLDADDH9xbUPLO7TMcyE5qAFD7Bhe09VtqetHkBnbNgjeOlRNPA=="
         }
       },
       "expected_actor": "https://actors.example.com/alice",
