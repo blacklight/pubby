@@ -111,6 +111,21 @@ macro_rules! str_enum {
                 })
             }
         }
+
+        // `FromStr` alongside `TryFrom` keeps the `try_from` API for
+        // existing callers while satisfying
+        // `clippy::try_from_instead_of_from_str` (clippy 1.101).
+        impl core::str::FromStr for $name {
+            type Err = ActivityPubError;
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                Self::from_raw(value).ok_or_else(|| {
+                    ActivityPubError::InvalidValue(format!(
+                        "unknown {}: {value}",
+                        stringify!($name)
+                    ))
+                })
+            }
+        }
     };
 }
 

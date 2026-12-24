@@ -12,7 +12,6 @@ use pubby_sdk::handlers::HandlerOptions;
 use pubby_sdk::server::{dispatch, DispatchOptions, DispatchRequest};
 use pubby_sdk::storage::file::FileActivityPubStorage;
 use pubby_sdk::*;
-use rusqlite::params;
 use serde_json::{json, Value};
 
 fn make_config() -> ActorConfig {
