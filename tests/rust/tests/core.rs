@@ -786,10 +786,7 @@ fn test_quote_request_is_idempotent_and_revocation_sticks() {
         first["result"], second["result"],
         "a repeated request must resolve to the same stamp"
     );
-    assert!(storage
-        .get_quote_authorization(&auth_id)
-        .unwrap()
-        .is_some());
+    assert!(storage.get_quote_authorization(&auth_id).unwrap().is_some());
 
     assert!(handler
         .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
@@ -836,20 +833,16 @@ fn test_redelivery_racing_a_revocation_is_rejected() {
             move |quoted: &str, quoting: &str, _requester: &str| {
                 if let Some(handler) = slot.lock().unwrap().as_ref() {
                     let auth_id = quote_authorization_id(&handler.actor_id, quoting, quoted);
-                    let _ = handler.revoke_quote_authorization(
-                        &auth_id,
-                        "https://r.invalid/u/1",
-                        None,
-                    );
+                    let _ =
+                        handler.revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None);
                 }
                 Some(pubby_sdk::handlers::QuotePolicyDecision::Approve)
             },
         )),
         ..HandlerOptions::default()
     };
-    let handler = Arc::new(
-        ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap(),
-    );
+    let handler =
+        Arc::new(ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap());
     *handler_slot.lock().unwrap() = Some(handler.clone());
 
     let quote = quote_request_for("c", "c");
@@ -941,8 +934,7 @@ fn test_quote_revocation_goes_through_the_custom_delivery_hook() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
     seed_quoting_actor(&storage);
-    let delivered: Arc<std::sync::Mutex<Vec<Value>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let delivered: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = delivered.clone();
     let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
     let opts = HandlerOptions {
@@ -957,9 +949,8 @@ fn test_quote_revocation_goes_through_the_custom_delivery_hook() {
         })),
         ..HandlerOptions::default()
     };
-    let handler = Arc::new(
-        ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap(),
-    );
+    let handler =
+        Arc::new(ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap());
 
     let quote = quote_request_for("b", "b");
     let accept = handler
@@ -1008,8 +999,7 @@ fn test_quote_revocation_addresses_the_extra_recipients() {
             None,
         )
         .unwrap();
-    let delivered: Arc<std::sync::Mutex<Vec<Value>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let delivered: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = delivered.clone();
     let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
     let opts = HandlerOptions {
@@ -1076,7 +1066,9 @@ fn test_quote_revocation_drops_the_cached_document() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
     seed_quoting_actor(&storage);
-    let cache = Arc::new(pubby_sdk::cache::DocumentCache::new(None, 1024, 3600.0, 300.0, 2.0, None));
+    let cache = Arc::new(pubby_sdk::cache::DocumentCache::new(
+        None, 1024, 3600.0, 300.0, 2.0, None,
+    ));
     let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
     let opts = HandlerOptions {
         async_delivery: false,
@@ -1106,10 +1098,15 @@ fn test_quote_revocation_drops_the_cached_document() {
     let fetched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = fetched.clone();
     let after = cache
-        .get_or_render::<Value, _>(key, move || {
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(None)
-        }, None, None)
+        .get_or_render::<Value, _>(
+            key,
+            move || {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(None)
+            },
+            None,
+            None,
+        )
         .unwrap();
     assert!(after.is_none());
     assert!(
@@ -1139,14 +1136,18 @@ fn test_quote_revocation_delete_covers_the_legacy_table() {
         )
         .unwrap();
     }
-    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
-        db_path.to_str().unwrap(),
-    )
-    .unwrap();
+    let storage =
+        pubby_sdk::storage::db::SqliteActivityPubStorage::new(db_path.to_str().unwrap()).unwrap();
     let legacy_id = "https://blog.example.com/ap/actor/quote_authorizations/legacy";
-    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_some());
+    assert!(storage
+        .get_quote_authorization(legacy_id)
+        .unwrap()
+        .is_some());
     assert!(storage.delete_quote_authorization(legacy_id).unwrap());
-    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_none());
+    assert!(storage
+        .get_quote_authorization(legacy_id)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -1174,16 +1175,20 @@ fn test_quote_revocation_covers_a_legacy_only_stamp() {
         )
         .unwrap();
     }
-    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
-        db_path.to_str().unwrap(),
-    )
-    .unwrap();
+    let storage =
+        pubby_sdk::storage::db::SqliteActivityPubStorage::new(db_path.to_str().unwrap()).unwrap();
     let legacy_id = "https://blog.example.com/ap/actor/quote_authorizations/legacy";
-    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_some());
+    assert!(storage
+        .get_quote_authorization(legacy_id)
+        .unwrap()
+        .is_some());
 
     assert!(storage.mark_quote_revoked(legacy_id).unwrap());
     assert!(storage.is_quote_revoked(legacy_id).unwrap());
-    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_none());
+    assert!(storage
+        .get_quote_authorization(legacy_id)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -1219,10 +1224,8 @@ fn test_quote_revocation_marker_write_is_atomic_with_the_delete() {
     // fails — via a trigger — so the delete is staged in the same
     // transaction and must roll back with it (review-05 W4).
     let db_path = tempfile::NamedTempFile::new().unwrap().path().to_path_buf();
-    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
-        db_path.to_str().unwrap(),
-    )
-    .unwrap();
+    let storage =
+        pubby_sdk::storage::db::SqliteActivityPubStorage::new(db_path.to_str().unwrap()).unwrap();
     let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/1";
     storage
         .store_quote_authorization(auth_id, &json!({"id": auth_id}))
