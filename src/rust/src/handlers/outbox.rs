@@ -429,6 +429,82 @@ pub fn build_quote_authorization(
     authorization
 }
 
+/// Build a FEP-044f `Reject` answering a `QuoteRequest`.
+///
+/// Mirrors the `Accept` the inbox processor builds: the raw request is
+/// embedded verbatim as `object` and the activity is addressed to the
+/// requester alone, so the quoting server can drop its pending quote.
+pub fn build_quote_reject_activity(
+    actor_id: &str,
+    request_activity: &Value,
+    activity_id: Option<&str>,
+) -> Value {
+    let requester = request_activity
+        .get("actor")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let to: Vec<&str> = requester.iter().copied().collect();
+    json!({
+        "@context": FEP_044F_CONTEXT.clone(),
+        "id": activity_id.map(String::from).unwrap_or_else(|| new_activity_id(actor_id)),
+        "type": "Reject",
+        "actor": actor_id,
+        "to": to,
+        "object": request_activity,
+    })
+}
+
+/// The deterministic `QuoteAuthorization` ID for one quoting post.
+///
+/// Derived with UUIDv5 from the `(quoting, quoted)` pair, so a repeated
+/// `QuoteRequest` — a redelivery after a timeout, or the requester asking
+/// twice — resolves to the same authorization instead of minting a second
+/// valid stamp for the same quote. Revoking that one authorization then
+/// really revokes the quote. Mirrors
+/// `pubby.handlers.quote_authorization_id`.
+pub fn quote_authorization_id(
+    author_actor_id: &str,
+    quoting_object_uri: &str,
+    quoted_object_uri: &str,
+) -> String {
+    let digest = uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        format!("{quoting_object_uri}|{quoted_object_uri}").as_bytes(),
+    );
+    format!("{author_actor_id}/quote_authorizations/{digest}")
+}
+
+/// Build the FEP-044f `Delete` revoking a `QuoteAuthorization`.
+///
+/// The `object` is the authorization's ID only: the FEP forbids embedding
+/// the quoting object or the quoted target. `extra_recipients` are
+/// further actor IDs to address — the FEP says the `Delete` SHOULD also
+/// reach anyone likely to have accessed the quote post. Mirrors
+/// `pubby.handlers.build_quote_revoke_activity`.
+pub fn build_quote_revoke_activity(
+    actor_id: &str,
+    authorization_id: &str,
+    quoting_actor_id: &str,
+    extra_recipients: Option<&[String]>,
+) -> Value {
+    let mut to = vec![quoting_actor_id.to_string()];
+    if let Some(extra) = extra_recipients {
+        for recipient in extra {
+            if !to.contains(recipient) {
+                to.push(recipient.clone());
+            }
+        }
+    }
+    json!({
+        "@context": FEP_044F_CONTEXT.clone(),
+        "id": new_activity_id(actor_id),
+        "type": "Delete",
+        "actor": actor_id,
+        "to": to,
+        "object": authorization_id,
+    })
+}
+
 /// Callback invoked once per collected inbox instead of the built-in
 /// fan-out: `deliver(inbox_url, activity)`.
 pub type DeliverFn = Arc<dyn Fn(&str, &Value) + Send + Sync>;
@@ -737,20 +813,7 @@ impl OutboxProcessor {
             inboxes.len()
         );
 
-        if let Some(deliver) = &self.deliver {
-            for inbox_url in &inboxes {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    deliver(inbox_url, &activity)
-                }));
-            }
-        } else if self.async_delivery {
-            let proc = self.clone_parts();
-            let inboxes_c = inboxes.clone();
-            let activity_c = activity.clone();
-            std::thread::spawn(move || proc.fan_out_delivery(&inboxes_c, &activity_c));
-        } else {
-            self.fan_out_delivery(&inboxes, &activity);
-        }
+        self.dispatch_delivery(inboxes, &activity);
 
         Ok(activity)
     }
@@ -767,6 +830,37 @@ impl OutboxProcessor {
             on_delivery_result: self.on_delivery_result.clone(),
             signature_scheme: self.signature_scheme,
             ed25519: self.ed25519.clone(),
+        }
+    }
+
+    /// Deliver an activity to the inboxes of its `to`/`cc` recipients
+    /// without storing it in the outbox. Uses the same dispatch as
+    /// [`OutboxProcessor::publish`] — the custom `deliver` hook when
+    /// configured, else the background thread, else the blocking fan-out —
+    /// so protocol messages that are not published content, such as a
+    /// revoking `Delete`, reach the application's delivery queue like
+    /// everything else.
+    pub fn deliver_addressed(&self, activity: &Value) {
+        let inboxes = self.collect_recipient_inboxes(activity);
+        self.dispatch_delivery(inboxes, activity);
+    }
+
+    /// Hand the collected inboxes to the configured transport: the custom
+    /// `deliver` hook, the background thread, or the blocking fan-out.
+    fn dispatch_delivery(&self, inboxes: Vec<String>, activity: &Value) {
+        if let Some(deliver) = &self.deliver {
+            for inbox_url in &inboxes {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    deliver(inbox_url, activity)
+                }));
+            }
+        } else if self.async_delivery {
+            let proc = self.clone_parts();
+            let inboxes_c = inboxes.clone();
+            let activity_c = activity.clone();
+            std::thread::spawn(move || proc.fan_out_delivery(&inboxes_c, &activity_c));
+        } else {
+            self.fan_out_delivery(&inboxes, activity);
         }
     }
 
@@ -1143,5 +1237,94 @@ mod tests {
         assert_eq!(recipient_inbox(&b), "");
         let c = actor("https://e.com/u/inbox", Some(""));
         assert_eq!(recipient_inbox(&c), "https://e.com/u/inbox");
+    }
+
+    #[test]
+    fn quote_reject_activity_embeds_the_raw_request() {
+        let request = json!({
+            "id": "https://remote.example/ap/activities/1",
+            "type": "QuoteRequest",
+            "actor": "https://remote.example/ap/actor",
+            "object": "https://local.example/ap/objects/1",
+            "instrument": "https://remote.example/ap/objects/9",
+        });
+        let reject = build_quote_reject_activity(
+            "https://local.example/ap/actor",
+            &request,
+            Some("https://local.example/ap/activities/reject-1"),
+        );
+        assert_eq!(reject["type"], "Reject");
+        assert_eq!(reject["actor"], "https://local.example/ap/actor");
+        assert_eq!(reject["to"], json!(["https://remote.example/ap/actor"]));
+        assert_eq!(reject["object"], request);
+        let context = reject["@context"].as_array().unwrap();
+        assert_eq!(context[0], "https://www.w3.org/ns/activitystreams");
+        assert_eq!(context[1], *crate::quotes::FEP_044F_TERMS);
+    }
+
+    #[test]
+    fn quote_reject_without_requester_has_no_recipient() {
+        let request =
+            json!({"type": "QuoteRequest", "object": "https://local.example/ap/objects/1"});
+        let reject = build_quote_reject_activity("https://local.example/ap/actor", &request, None);
+        assert_eq!(reject["to"], json!([]));
+    }
+
+    #[test]
+    fn quote_revoke_activity_names_only_the_authorization_id() {
+        let auth = "https://local.example/ap/actor/quote_authorizations/1";
+        let delete = build_quote_revoke_activity(
+            "https://local.example/ap/actor",
+            auth,
+            "https://remote.example/ap/actor",
+            None,
+        );
+        assert_eq!(delete["type"], "Delete");
+        assert_eq!(delete["actor"], "https://local.example/ap/actor");
+        assert_eq!(delete["to"], json!(["https://remote.example/ap/actor"]));
+        assert_eq!(delete["object"], auth);
+        assert!(delete.get("instrument").is_none());
+    }
+
+    #[test]
+    fn quote_revoke_activity_addresses_the_extra_recipients_once() {
+        let delete = build_quote_revoke_activity(
+            "https://local.example/ap/actor",
+            "https://local.example/ap/actor/quote_authorizations/1",
+            "https://remote.example/ap/actor",
+            Some(&[
+                "https://remote.example/ap/actor".to_string(),
+                "https://other.example/ap/actor".to_string(),
+            ]),
+        );
+        assert_eq!(
+            delete["to"],
+            json!([
+                "https://remote.example/ap/actor",
+                "https://other.example/ap/actor"
+            ])
+        );
+    }
+
+    #[test]
+    fn quote_authorization_id_is_deterministic_per_pair() {
+        let first = quote_authorization_id(
+            "https://local.example/ap/actor",
+            "https://remote.example/s/1",
+            "https://local.example/o/1",
+        );
+        let second = quote_authorization_id(
+            "https://local.example/ap/actor",
+            "https://remote.example/s/1",
+            "https://local.example/o/1",
+        );
+        let other_quote = quote_authorization_id(
+            "https://local.example/ap/actor",
+            "https://remote.example/s/2",
+            "https://local.example/o/1",
+        );
+        assert_eq!(first, second);
+        assert_ne!(first, other_quote);
+        assert!(first.starts_with("https://local.example/ap/actor/quote_authorizations/"));
     }
 }

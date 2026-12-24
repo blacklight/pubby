@@ -362,3 +362,58 @@ class ActivityPubStorage(ABC):
         :return: The JSON-LD document, or None if not found.
         """
         return None
+
+    def delete_quote_authorization(self, authorization_id: str) -> bool:
+        """
+        Delete a stored QuoteAuthorization so it is no longer served.
+
+        Required to revoke a quote (FEP-044f). Storage backends that do not
+        override this raise ``NotImplementedError`` when revocation is
+        attempted, rather than silently keeping the authorization valid.
+
+        :param authorization_id: The full URL / ID of the authorization.
+        :return: ``True`` if a document was deleted, ``False`` if none was stored.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement delete_quote_authorization"
+        )
+
+    def mark_quote_revoked(self, authorization_id: str) -> bool:
+        """
+        Record that the authorization under ``authorization_id`` was revoked,
+        removing the served document.
+
+        Revocation must outlive the deleted stamp: adapters keep a
+        :func:`pubby.quotes.quote_revocation_marker` under the
+        authorization's own ID so a repeated ``QuoteRequest`` for the same
+        quoting post is refused instead of approved again. Backends that do
+        not override this raise ``NotImplementedError`` — a revocation that
+        is forgotten would let the quote be re-approved silently.
+
+        :param authorization_id: The full URL / ID of the authorization.
+        :return: ``True`` if the authorization is now revoked, ``False`` if
+            nothing was stored under that ID.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement mark_quote_revoked"
+        )
+
+    def is_quote_revoked(self, authorization_id: str) -> bool:
+        """
+        Whether the authorization under ``authorization_id`` was revoked.
+
+        :param authorization_id: The full URL / ID of the authorization.
+        :return: ``True`` when a revocation was recorded. Backends that do
+            not track revocations return ``False``.
+        """
+        return False
+
+    def clear_quote_revoked(self, authorization_id: str) -> bool:
+        """
+        Forget a recorded revocation, allowing the quote to be approved again.
+
+        :param authorization_id: The full URL / ID of the authorization.
+        :return: ``True`` if a revocation was removed, ``False`` if none was
+            recorded.
+        """
+        return False

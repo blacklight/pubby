@@ -13,6 +13,7 @@ from ._model import (
     DbFollowRequest,
     DbInteraction,
     DbInteractionMention,
+    DbQuoteRevocation,
 )
 from ._storage import DbActivityPubStorage
 
@@ -24,6 +25,7 @@ __all__ = [
     "DbFollowRequest",
     "DbInteraction",
     "DbInteractionMention",
+    "DbQuoteRevocation",
     "DEFAULT_ASYNC_DRIVER_MAP",
     "get_db_storage",
     "init_db_storage",

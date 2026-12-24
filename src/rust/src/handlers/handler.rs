@@ -13,7 +13,7 @@ use crate::cache::{self, DocumentCache};
 use crate::collections::ordered_collection;
 use crate::crypto::keys::{export_ed25519_public_key_pem, export_public_key_pem};
 use crate::crypto::{Ed25519Identity, SignatureScheme};
-use crate::error::Result;
+use crate::error::{ActivityPubError, Result};
 use crate::model::{ap_context, Actor, ActorConfig, FollowPolicy, Interaction, Object};
 use crate::render::InteractionsRenderer;
 use crate::storage::ActivityPubStorage;
@@ -24,8 +24,9 @@ use super::discovery::{
 };
 use super::inbox::{
     FollowPolicyFn, InboxProcessor, OnActivityReceived, OnFollowResponse, OnInteractionReceived,
+    OnQuoteRejected, OnQuoteRevoked, QuotePolicyFn,
 };
-use super::outbox::{DeliverFn, OnDeliveryResult, OutboxProcessor};
+use super::outbox::{build_quote_revoke_activity, DeliverFn, OnDeliveryResult, OutboxProcessor};
 
 /// Options accepted by [`ActivityPubHandler::new`] — mirrors the
 /// Python kwargs, including their defaults.
@@ -72,6 +73,18 @@ pub struct HandlerOptions {
     /// and `actor_config.manually_approves_followers` is set, every local
     /// target defaults to [`FollowPolicy::Manual`].
     pub follow_policy: Option<FollowPolicyFn>,
+    /// Callback deciding how an incoming `QuoteRequest` is handled.
+    /// Called with `(quoted_object_uri, quoting_object_uri,
+    /// requester_actor_id)`. When unset, `auto_approve_quotes` decides
+    /// (back-compat); a callback that panics or returns an unknown value
+    /// sends no answer.
+    pub quote_policy: Option<QuotePolicyFn>,
+    /// Callback for a remote quoted author rejecting a `QuoteRequest`
+    /// this actor sent — `(quoted_object_uri, quoting_object_uri, responder_actor_id)`.
+    pub on_quote_rejected: Option<OnQuoteRejected>,
+    /// Callback for a remote author revoking a `QuoteAuthorization` it
+    /// issued to this actor — `(authorization_id, actor_id)`.
+    pub on_quote_revoked: Option<OnQuoteRevoked>,
     /// Document cache used by framework adapters for dereference
     /// endpoints.
     pub document_cache: Option<Arc<DocumentCache>>,
@@ -127,6 +140,9 @@ impl Default for HandlerOptions {
             deliver: None,
             strict_attribution: false,
             follow_policy: None,
+            quote_policy: None,
+            on_quote_rejected: None,
+            on_quote_revoked: None,
             document_cache: None,
             allow_private_targets: false,
             on_activity: None,
@@ -323,6 +339,9 @@ impl ActivityPubHandler {
         inbox_opts.blocked_instances = options.blocked_instances.clone();
         inbox_opts.strict_attribution = options.strict_attribution;
         inbox_opts.follow_policy = follow_policy;
+        inbox_opts.quote_policy = options.quote_policy.clone();
+        inbox_opts.on_quote_rejected = options.on_quote_rejected.clone();
+        inbox_opts.on_quote_revoked = options.on_quote_revoked.clone();
         inbox_opts.document_cache = options.document_cache.clone();
         inbox_opts.on_activity = options.on_activity.clone();
         inbox_opts.on_follow_response = options.on_follow_response.clone();
@@ -662,6 +681,69 @@ impl ActivityPubHandler {
     /// Retrieve a stored QuoteAuthorization by its full ID/URL.
     pub fn get_quote_authorization(&self, authorization_id: &str) -> Result<Option<Value>> {
         self.storage.get_quote_authorization(authorization_id)
+    }
+
+    /// Revoke a `QuoteAuthorization` this actor issued (FEP-044f).
+    ///
+    /// Deletes the stored authorization so it is no longer served, records
+    /// the revocation so a repeated request for the same quoting post is
+    /// refused instead of approved again (until
+    /// `storage.clear_quote_revoked` is called), drops its cached document,
+    /// and sends a `Delete` naming the authorization ID to the quoting
+    /// post's author. The quoting post itself is not modified. Calling it
+    /// again on an already-revoked authorization sends the `Delete` again,
+    /// so a failed delivery can be retried by calling this method once
+    /// more.
+    ///
+    /// `extra_recipients` are further actor IDs to address — the FEP says
+    /// the `Delete` SHOULD also reach anyone likely to have accessed the
+    /// quote post.
+    ///
+    /// Returns `Ok(true)` if an authorization was revoked — or was already
+    /// revoked, in which case the `Delete` is sent again (delivery is
+    /// idempotent) — and `Ok(false)` if nothing is stored or revoked under
+    /// that ID. Mirrors
+    /// `pubby.ActivityPubHandler.revoke_quote_authorization`.
+    pub fn revoke_quote_authorization(
+        &self,
+        authorization_id: &str,
+        quoting_actor_id: &str,
+        extra_recipients: Option<&[String]>,
+    ) -> Result<bool> {
+        match self.storage.get_quote_authorization(authorization_id)? {
+            Some(stored) => {
+                if stored.get("attributedTo").and_then(Value::as_str)
+                    != Some(self.actor_id.as_str())
+                {
+                    return Err(ActivityPubError::InvalidValue(format!(
+                        "QuoteAuthorization {authorization_id} was not issued by {}",
+                        self.actor_id
+                    )));
+                }
+                if !self.storage.mark_quote_revoked(authorization_id)? {
+                    return Ok(false);
+                }
+                self.invalidate_cached_documents(&[cache::quote_authorization_key(
+                    authorization_id,
+                )]);
+            }
+            None => {
+                let ours = authorization_id
+                    .starts_with(&format!("{}/quote_authorizations/", self.actor_id));
+                if !ours || !self.storage.is_quote_revoked(authorization_id)? {
+                    // Neither stored nor revoked: nothing under this ID to revoke.
+                    return Ok(false);
+                }
+            }
+        }
+        let delete = build_quote_revoke_activity(
+            &self.actor_id,
+            authorization_id,
+            quoting_actor_id,
+            extra_recipients,
+        );
+        self.outbox.deliver_addressed(&delete);
+        Ok(true)
     }
 
     // ---------- Rendering ----------

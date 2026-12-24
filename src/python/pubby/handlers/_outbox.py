@@ -9,7 +9,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Collection
+from typing import TYPE_CHECKING, Any, Callable, Collection, Optional
 
 import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -173,6 +173,29 @@ def deliver_activity(
 def _new_activity_id(actor_id: str) -> str:
     """Generate a unique activity ID under an actor."""
     return f"{actor_id}/activities/{uuid.uuid4()}"
+
+
+def quote_authorization_id(
+    author_actor_id: str, quoting_object_uri: str, quoted_object_uri: str
+) -> str:
+    """
+    The deterministic ``QuoteAuthorization`` ID for one quoting post.
+
+    Derived with UUIDv5 from the ``(quoting, quoted)`` pair, so a repeated
+    ``QuoteRequest`` — a redelivery after a timeout, or the requester
+    asking twice — resolves to the same authorization instead of minting
+    a second valid stamp for the same quote. Revoking that one
+    authorization then really revokes the quote. Mirrors
+    ``pubby_sdk.handlers.quote_authorization_id`` in the Rust SDK.
+
+    :param author_actor_id: The actor ID (URL) of the quoted object's
+        author, under whom the authorization is hosted.
+    :param quoting_object_uri: The URL of the quoting post.
+    :param quoted_object_uri: The URL of the quoted post.
+    :return: The authorization ID (URL).
+    """
+    digest = uuid.uuid5(uuid.NAMESPACE_URL, f"{quoting_object_uri}|{quoted_object_uri}")
+    return f"{author_actor_id}/quote_authorizations/{digest}"
 
 
 def _format_published(published: datetime | str | None) -> str:
@@ -657,6 +680,92 @@ def build_quote_authorization(
     return authorization
 
 
+def build_quote_reject_activity(
+    actor_id: str,
+    request_activity: dict,
+    *,
+    activity_id: Optional[str] = None,
+    context: Optional[Any] = None,
+) -> dict:
+    """
+    Build a ``Reject`` activity answering a FEP-044f ``QuoteRequest``.
+
+    Mirrors the ``Accept`` an approved request receives: the raw request
+    becomes the ``object`` so the requester's server can match the
+    answer to its pending quote, and the requester alone is addressed —
+    the decision is between the quoted post's author and the quoter.
+    Per FEP-044f a rejected quote must not receive a
+    ``QuoteAuthorization``, so the remote quote stays pending (or is
+    dropped) on their side.
+
+    :param actor_id: The actor ID (URL) of the quoted object's author
+        sending the rejection.
+    :param request_activity: The raw ``QuoteRequest`` activity document
+        being rejected.
+    :param activity_id: Optional explicit activity ID. If not provided,
+        a new unique ID is generated under ``actor_id``.
+    :param context: Optional JSON-LD ``@context`` value. Defaults to
+        ``pubby.quotes.FEP_044F_CONTEXT``.
+    :return: The ``Reject`` activity as a JSON-LD dictionary.
+    """
+    requester = (
+        request_activity.get("actor") if isinstance(request_activity, dict) else None
+    )
+    reject_activity = {
+        "@context": context if context is not None else FEP_044F_CONTEXT,
+        "id": activity_id or _new_activity_id(actor_id),
+        "type": "Reject",
+        "actor": actor_id,
+        "to": [requester] if isinstance(requester, str) and requester else [],
+        "object": request_activity,
+    }
+    return reject_activity
+
+
+def build_quote_revoke_activity(
+    actor_id: str,
+    authorization_id: str,
+    quoting_actor_id: str,
+    *,
+    extra_recipients: Collection[str] | None = None,
+    activity_id: Optional[str] = None,
+    context: Optional[Any] = None,
+) -> dict:
+    """
+    Build the ``Delete`` revoking a ``QuoteAuthorization`` (FEP-044f).
+
+    The ``object`` is the authorization's ID only: the FEP forbids
+    embedding the quoting object or the quoted target, so the revocation
+    discloses nothing beyond the ID the quoting server already holds.
+
+    :param actor_id: The actor ID (URL) that issued the authorization.
+    :param authorization_id: The ID of the ``QuoteAuthorization`` to revoke.
+    :param quoting_actor_id: The actor ID (URL) of the quoting post's
+        author, who is always addressed.
+    :param extra_recipients: Optional further actor IDs to address — the
+        FEP says the ``Delete`` SHOULD also reach anyone likely to have
+        accessed the quote post (its audience). Collection URLs are not
+        expanded by :meth:`OutboxProcessor.deliver_addressed`; pass
+        actor IDs.
+    :param activity_id: Optional explicit activity ID.
+    :param context: Optional JSON-LD ``@context`` value. Defaults to
+        ``pubby.quotes.FEP_044F_CONTEXT``.
+    :return: The ``Delete`` activity as a JSON-LD dictionary.
+    """
+    to = [quoting_actor_id]
+    for recipient in extra_recipients or ():
+        if recipient not in to:
+            to.append(recipient)
+    return {
+        "@context": context if context is not None else FEP_044F_CONTEXT,
+        "id": activity_id or _new_activity_id(actor_id),
+        "type": "Delete",
+        "actor": actor_id,
+        "to": to,
+        "object": authorization_id,
+    }
+
+
 class OutboxProcessor:
     """
     Handles outbound activity creation and delivery.
@@ -970,6 +1079,79 @@ class OutboxProcessor:
             published=published,
         )
 
+    def build_quote_reject_activity(
+        self,
+        request_activity: dict,
+        *,
+        activity_id: Optional[str] = None,
+        context: Optional[Any] = None,
+    ) -> dict:
+        """
+        Build a ``Reject`` activity answering a ``QuoteRequest``.
+
+        Thin wrapper binding :func:`build_quote_reject_activity` to this
+        actor.
+
+        :param request_activity: The raw ``QuoteRequest`` activity
+            document being rejected.
+        :param activity_id: Optional explicit activity ID. If not
+            provided, a new unique ID is generated.
+        :param context: Optional JSON-LD ``@context`` value. Defaults to
+            ``pubby.quotes.FEP_044F_CONTEXT``.
+        :return: The activity as a JSON-LD dictionary.
+        """
+        return build_quote_reject_activity(
+            actor_id=self.actor_id,
+            request_activity=request_activity,
+            activity_id=activity_id,
+            context=context,
+        )
+
+    def deliver_addressed(self, activity: dict) -> None:
+        """
+        Deliver an activity to the inboxes of its ``to``/``cc`` recipients
+        without storing it in the outbox.
+
+        Uses the same dispatch as :meth:`publish` — the custom ``deliver``
+        hook when configured, else the background thread, else the blocking
+        fan-out — so protocol messages that are not published content, such
+        as a ``Delete`` revoking a ``QuoteAuthorization``, reach the
+        application's delivery queue like everything else.
+
+        :param activity: The activity JSON-LD dictionary.
+        """
+        self._dispatch_delivery(self._collect_recipient_inboxes(activity), activity)
+
+    def _dispatch_delivery(self, inboxes: list[str], activity: dict) -> None:
+        """
+        Hand the collected inboxes to the configured transport: the custom
+        ``deliver`` hook, the background thread, or the blocking fan-out.
+        """
+        if self.deliver is not None:
+            # Custom delivery seam: hand each inbox to the caller-supplied
+            # callable (e.g. a task-queue enqueue) instead of fanning out
+            # via ThreadPoolExecutor.
+            for inbox_url in inboxes:
+                try:
+                    self.deliver(inbox_url, activity)
+                except Exception:
+                    logger.error(
+                        "Custom deliver callable failed for inbox %s",
+                        inbox_url,
+                        exc_info=True,
+                    )
+        elif self.async_delivery:
+            # Fire-and-forget: spawn a daemon thread for delivery
+            threading.Thread(
+                target=self._fan_out_delivery,
+                args=(inboxes, activity),
+                daemon=True,
+                name=f"ap-deliver-{str(activity.get('id', ''))[-8:]}",
+            ).start()
+        else:
+            # Blocking: wait for all deliveries to complete
+            self._fan_out_delivery(inboxes, activity)
+
     def publish(self, activity: dict) -> dict:
         """
         Publish an activity: store in outbox and fan-out to followers and
@@ -1055,30 +1237,7 @@ class OutboxProcessor:
             len(inboxes),
         )
 
-        if self.deliver is not None:
-            # Custom delivery seam: hand each inbox to the caller-supplied
-            # callable (e.g. a task-queue enqueue) instead of fanning out
-            # via ThreadPoolExecutor.
-            for inbox_url in inboxes:
-                try:
-                    self.deliver(inbox_url, activity)
-                except Exception:
-                    logger.error(
-                        "Custom deliver callable failed for inbox %s",
-                        inbox_url,
-                        exc_info=True,
-                    )
-        elif self.async_delivery:
-            # Fire-and-forget: spawn a daemon thread for delivery
-            threading.Thread(
-                target=self._fan_out_delivery,
-                args=(inboxes, activity),
-                daemon=True,
-                name=f"ap-deliver-{activity_id.split('/')[-1][:8]}",
-            ).start()
-        else:
-            # Blocking: wait for all deliveries to complete
-            self._fan_out_delivery(inboxes, activity)
+        self._dispatch_delivery(inboxes, activity)
 
         return activity
 

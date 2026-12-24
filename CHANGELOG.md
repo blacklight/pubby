@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `quotes`: FEP-044f quote-policy vocabulary — `interaction_policy()`
+  builds the `interactionPolicy.canQuote` sub-policy for the five
+  policy levels `anyone`/`followers`/`local`/`mentioned`/`nobody`
+  (`QUOTE_POLICIES`), in both the Python and the Rust SDK;
+  `allow_public_quotes` is a wrapper over `interaction_policy`
+  with unchanged output. `local` is advertised like `nobody`
+  (author-only automatic approval) and `mentioned` pre-approves the
+  author plus the mentioned actors (`mentioned_ids=`) with no manual
+  approval; neither advertises `as:Public`. Mastodon sends a
+  `QuoteRequest` for every remote quote, so both are enforced in the
+  `quote_policy` callback.
+- `handlers`: a `quote_policy` callback on `ActivityPubHandler` /
+  `InboxProcessor` (both SDKs) decides inbound `QuoteRequest`s per
+  object — called with
+  `(quoted_object_uri, quoting_object_uri, requester_actor_id)`,
+  returning approve, reject, or `None` to defer to the
+  `auto_approve_quotes` default; a rejection answers with a
+  `Reject(QuoteRequest)` built by the new `build_quote_reject_activity`
+  helper, and no `QuoteAuthorization` is stored. A callback that raises
+  or returns an unknown value sends no answer, so a policy failure never
+  grants a quote.
+- `handlers`: `revoke_quote_authorization()` (both SDKs) revokes an
+  issued `QuoteAuthorization` — the stored authorization is removed, its
+  cached document invalidated, and a `Delete` naming only its ID is
+  delivered to the quoting author (`build_quote_revoke_activity`),
+  plus any `extra_recipients` likely to have accessed the quote post.
+  The revocation is recorded in storage, so a repeated request for the
+  same quoting post is refused instead of approved again;
+  `clear_quote_revoked()` lets the author accept it again. Calling it
+  again on an already-revoked authorization resends the `Delete`, so a
+  failed delivery can be retried.
+- `handlers`: `on_quote_rejected` and `on_quote_revoked` callbacks (both
+  SDKs) report a remote author's `Reject` of a quote request this actor
+  sent and a `Delete` revoking an authorization it issued, so the
+  application can update its own quote records. The rejection must name
+  this actor as the request's requester and carry a non-empty
+  instrument.
+- `handlers`: approved `QuoteRequest`s are idempotent — the
+  `QuoteAuthorization` ID is derived with UUIDv5 from the
+  `(quoting, quoted)` pair (`quote_authorization_id`), so a redelivered
+  or repeated request resolves to the same stamp instead of minting a
+  second valid authorization for the same quote. This applies to
+  approvals made after upgrading: stamps issued by earlier versions
+  keep their random IDs, so a redelivered request after the upgrade
+  creates a second stamp for a pre-upgrade quote — applications that
+  revoke quotes should revoke every stored stamp for the quote.
+- `storage`: quote-authorization state on the storage API (both SDKs) —
+  `store_quote_authorization()`, `get_quote_authorization()`,
+  `delete_quote_authorization()`, `mark_quote_revoked()`,
+  `is_quote_revoked()` and `clear_quote_revoked()`, with file and SQL
+  adapter implementations. The base `delete_quote_authorization()` and
+  `mark_quote_revoked()` defaults raise `NotImplementedError`, so
+  backends without them fail loudly on revocation instead of keeping
+  the quote valid or forgetting it; `is_quote_revoked()` and
+  `clear_quote_revoked()` default to `False`. Revocations are kept as
+  tombstones (`quote_revocation_marker`) under the authorization's own
+  ID; the SQL adapters keep them out of the outbox listing, record the
+  marker and delete the authorization in one transaction, and create
+  the revocation table (`ap_quote_revocations`) by default via
+  `init_db_storage` (pass `quote_revocations_table=None` to disable
+  revocation tracking). The file adapters refuse to overwrite a
+  tombstone, and a re-delivered `QuoteRequest` that races the author's
+  revocation is answered with a `Reject` — a redelivered approval can
+  no longer resurrect a revoked quote.
+  > **Upgrading (SQL, `create_tables=False`).** The storage now queries
+  > `ap_quote_revocations` on every stamp lookup, so a host-managed
+  > schema must add the table before upgrading:
+  > `authorization_id` (string, primary key), `authorization_data`
+  > (JSON), `created_at` (datetime) — or pass
+  > `quote_revocations_table=None`, which keeps serving stamps but makes
+  > revocation raise `NotImplementedError`.
+- `outbox`: `deliver_addressed()` now uses the same delivery dispatch as
+  `publish()` — the custom `deliver` hook when configured, else the
+  background thread, else the blocking fan-out — so protocol messages
+  such as a revoking `Delete` reach the application's delivery queue.
+
+### Fixed
+
+- `handlers`: a `QuoteRequest` is only answered when its quoting post
+  (`instrument`) is attributed to the requester (any `attributedTo`
+  form — string, dict or list), lives on the requester's host and quotes
+  the requested object. A bare-URI instrument is dereferenced only after
+  its host is checked, so a request is never fetched from a foreign
+  server. Before this, an allowed requester could obtain an
+  authorization for a post written by someone else.
+
 ## 0.7.7
 
 ### Fixed

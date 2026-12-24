@@ -22,6 +22,7 @@ def mock_storage():
     storage = MagicMock()
     storage.get_cached_actor.return_value = None
     storage.get_followers.return_value = []
+    storage.is_quote_revoked.return_value = False
     return storage
 
 
@@ -652,13 +653,7 @@ class TestHandleQuote:
     ):
         """A Create with a quoteUrl should store a QUOTE interaction."""
         actor_id = "https://remote.example.com/users/alice"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/activities/create-q1",
@@ -689,13 +684,7 @@ class TestHandleQuote:
     ):
         """Create with quoteUrl stores interaction but does NOT deliver anything."""
         actor_id = "https://remote.example.com/users/alice"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/activities/create-q2",
@@ -722,13 +711,7 @@ class TestHandleQuote:
     ):
         """The FEP-044f 'quote' field should also be recognized."""
         actor_id = "https://remote.example.com/users/alice"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/activities/create-q4",
@@ -757,13 +740,7 @@ class TestHandleQuote:
     ):
         """Misskey's '_misskey_quote' field should also be recognized."""
         actor_id = "https://remote.example.com/users/alice"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/activities/create-q5",
@@ -792,13 +769,7 @@ class TestHandleQuote:
     ):
         """When both inReplyTo and quoteUrl are present, it's a QUOTE."""
         actor_id = "https://remote.example.com/users/alice"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/activities/create-q6",
@@ -831,13 +802,7 @@ class TestHandleQuoteRequest:
         """QuoteRequest should produce an Accept with result pointing to a
         stored QuoteAuthorization."""
         actor_id = "https://remote.example.com/users/bob"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
         mock_requests.post.return_value = MagicMock(status_code=202)
 
         activity = {
@@ -887,13 +852,7 @@ class TestHandleQuoteRequest:
     ):
         """QuoteRequest with instrument as an embedded object."""
         actor_id = "https://remote.example.com/users/bob"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
         mock_requests.post.return_value = MagicMock(status_code=202)
 
         activity = {
@@ -926,13 +885,7 @@ class TestHandleQuoteRequest:
         authorization would be attributed to this actor, which did not
         author the quoted post (FEP-044f verification would fail)."""
         actor_id = "https://remote.example.com/users/bob"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/statuses/9/quote",
@@ -981,13 +934,7 @@ class TestHandleQuoteRequest:
     ):
         """QuoteRequest without instrument is ignored."""
         actor_id = "https://remote.example.com/users/bob"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
 
         activity = {
             "id": f"{actor_id}/statuses/4/quote",
@@ -1006,13 +953,7 @@ class TestHandleQuoteRequest:
     ):
         """Stored QuoteAuthorization should have the FEP-044f context."""
         actor_id = "https://remote.example.com/users/bob"
-        actor_data = _remote_actor_data(actor_id)
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = actor_data
-        mock_resp.raise_for_status = MagicMock()
-        mock_requests.get.return_value = mock_resp
+        _mock_actor_fetch(mock_requests, actor_id)
         mock_requests.post.return_value = MagicMock(status_code=202)
 
         activity = {
@@ -1034,6 +975,296 @@ class TestHandleQuoteRequest:
         )
         assert "interactingObject" in ext
         assert "interactionTarget" in ext
+
+
+def _quote_policy_processor(
+    mock_storage, private_key, quote_policy=None, auto_approve_quotes=True
+):
+    return InboxProcessor(
+        storage=mock_storage,
+        actor_id="https://blog.example.com/ap/actor",
+        private_key=private_key,
+        key_id="https://blog.example.com/ap/actor#main-key",
+        auto_approve_quotes=auto_approve_quotes,
+        quote_policy=quote_policy,
+    )
+
+
+def _quote_request_activity(
+    actor_id="https://remote.example.com/users/bob", quoted=None
+):
+    return {
+        "id": f"{actor_id}/statuses/1/quote",
+        "type": "QuoteRequest",
+        "actor": actor_id,
+        "object": quoted or "https://blog.example.com/post/1",
+        "instrument": f"{actor_id}/statuses/1",
+    }
+
+
+def _mock_actor_fetch(mock_requests, actor_id="https://remote.example.com/users/bob"):
+    """
+    Serve the requester's actor document and its quoting posts
+    (``{actor_id}/statuses/N``), each quoting ``blog.example.com/post/1``.
+    """
+
+    def get(url, **_kwargs):
+        if url == actor_id:
+            doc = _remote_actor_data(actor_id)
+        elif url.startswith(f"{actor_id}/statuses/"):
+            doc = {
+                "type": "Note",
+                "id": url,
+                "attributedTo": actor_id,
+                "quote": "https://blog.example.com/post/1",
+            }
+        else:
+            raise ValueError(f"unexpected fetch {url}")
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = doc
+        resp.raise_for_status = MagicMock()
+        return resp
+
+    mock_requests.get.side_effect = get
+    mock_requests.post.return_value = MagicMock(status_code=202)
+
+
+class TestQuotePolicyCallback:
+    """Tests for the quote_policy decision hook on QuoteRequest."""
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_reject_delivers_reject_activity(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """A "reject" decision answers with Reject(QuoteRequest), stores
+        nothing and delivers it to the requester's inbox."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage, private_key, quote_policy=lambda *args: "reject"
+        )
+        actor_id = "https://remote.example.com/users/bob"
+        activity = _quote_request_activity(actor_id)
+
+        result = processor.process(activity, skip_verification=True)
+
+        assert result is not None
+        assert result["type"] == "Reject"
+        assert result["actor"] == "https://blog.example.com/ap/actor"
+        assert result["to"] == [actor_id]
+        assert result["object"] == activity
+        assert "result" not in result
+
+        mock_storage.store_quote_authorization.assert_not_called()
+        mock_requests.post.assert_called_once()
+        posted_url = mock_requests.post.call_args[0][0]
+        assert posted_url == f"{actor_id}/inbox"
+        payload = json.loads(mock_requests.post.call_args[1]["data"])
+        assert payload["type"] == "Reject"
+        assert payload["object"] == activity
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_callback_receives_quoted_and_quoting_uri_and_requester(
+        self, mock_requests, mock_storage, private_key
+    ):
+        _mock_actor_fetch(mock_requests)
+        calls = []
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda quoted, quoting, requester: calls.append(
+                (quoted, quoting, requester)
+            )
+            or "approve",
+        )
+
+        processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert calls == [
+            (
+                "https://blog.example.com/post/1",
+                "https://remote.example.com/users/bob/statuses/1",
+                "https://remote.example.com/users/bob",
+            )
+        ]
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_approve_overrides_disabled_auto_approve(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """With a callback configured, "approve" takes the authorization
+        path even when auto_approve_quotes is False."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda *args: "approve",
+            auto_approve_quotes=False,
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is not None
+        assert result["type"] == "Accept"
+        mock_storage.store_quote_authorization.assert_called_once()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_none_decision_defers_to_flag(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """A callback returning None has no opinion — the
+        auto_approve_quotes flag decides (False here: ignored)."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda *args: None,
+            auto_approve_quotes=False,
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is None
+        mock_storage.store_quote_authorization.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_none_decision_defers_to_flag_approve(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """A callback returning None with auto_approve_quotes=True takes
+        the authorization path."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda *args: None,
+            auto_approve_quotes=True,
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is not None
+        assert result["type"] == "Accept"
+        mock_storage.store_quote_authorization.assert_called_once()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_callback_exception_sends_no_answer(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """A raising callback is dropped even with auto_approve_quotes=True:
+        a policy failure must never grant a quote."""
+        _mock_actor_fetch(mock_requests)
+
+        def boom(*args):
+            raise RuntimeError("policy backend down")
+
+        processor = _quote_policy_processor(
+            mock_storage, private_key, quote_policy=boom
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is None
+        mock_requests.post.assert_not_called()
+        mock_storage.store_quote_authorization.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_callback_exception_follows_default_ignore(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """A raising callback falls back to auto_approve_quotes=False —
+        the request is ignored, not rejected."""
+        _mock_actor_fetch(mock_requests)
+
+        def boom(*args):
+            raise RuntimeError("policy backend down")
+
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=boom,
+            auto_approve_quotes=False,
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is None
+        mock_requests.post.assert_not_called()
+        mock_storage.store_quote_authorization.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_unknown_decision_follows_default(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """An unknown decision value sends no answer, even when
+        auto_approve_quotes would otherwise approve."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda *args: "maybe",
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is None
+        mock_requests.post.assert_not_called()
+        mock_storage.store_quote_authorization.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_no_callback_auto_approve_still_accepts(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """Back-compat: no callback + auto_approve_quotes=True accepts."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage, private_key, quote_policy=None
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is not None
+        assert result["type"] == "Accept"
+        mock_storage.store_quote_authorization.assert_called_once()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_no_callback_auto_approve_false_still_ignores(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """Back-compat: no callback + auto_approve_quotes=False ignores."""
+        _mock_actor_fetch(mock_requests)
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=None,
+            auto_approve_quotes=False,
+        )
+
+        result = processor.process(_quote_request_activity(), skip_verification=True)
+
+        assert result is None
+        mock_requests.post.assert_not_called()
+        mock_storage.store_quote_authorization.assert_not_called()
+
+    @patch("pubby.handlers._inbox.requests")
+    def test_reject_not_consulted_for_non_local_object(
+        self, mock_requests, mock_storage, private_key
+    ):
+        """The callback only decides local objects, like the accept path."""
+        calls = []
+        processor = _quote_policy_processor(
+            mock_storage,
+            private_key,
+            quote_policy=lambda quoted, requester: calls.append(quoted) or "reject",
+        )
+
+        activity = _quote_request_activity(
+            quoted="https://elsewhere.example.net/post/1"
+        )
+        result = processor.process(activity, skip_verification=True)
+
+        assert result is None
+        assert calls == []
+        mock_requests.post.assert_not_called()
 
 
 class TestHandleLike:

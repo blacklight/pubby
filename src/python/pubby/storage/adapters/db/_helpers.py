@@ -11,6 +11,7 @@ from ._model import (
     DbFollower,
     DbFollowRequest,
     DbInteraction,
+    DbQuoteRevocation,
 )
 from ._storage import DbActivityPubStorage
 
@@ -146,6 +147,7 @@ def init_db_storage(
     activities_table: str = "ap_activities",
     actor_cache_table: str = "ap_actor_cache",
     follow_requests_table: str = "ap_follow_requests",
+    quote_revocations_table: str = "ap_quote_revocations",
     driver_map: Mapping[str, str] | None = None,
     create_tables: bool = True,
     **kwargs,
@@ -172,6 +174,12 @@ def init_db_storage(
     :param activities_table: Table name for activities.
     :param actor_cache_table: Table name for the actor cache.
     :param follow_requests_table: Table name for pending follow requests.
+    :param quote_revocations_table: Table name for recorded quote-authorization
+        revocations (FEP-044f), created as ``ap_quote_revocations`` by default.
+        Pass ``None`` to disable revocation tracking — revocation then raises
+        ``NotImplementedError`` while serving stamps keeps working. With
+        ``create_tables=False`` the table must exist in the application's own
+        migrations (or pass ``None``) before stamps are served or revoked.
     :param driver_map: Optional async→sync driver overrides/extensions,
         forwarded to :func:`to_sync_url` when ``engine`` is a string URL.
     :param create_tables: Run ``Base.metadata.create_all`` on the engine
@@ -203,6 +211,14 @@ def init_db_storage(
     class DefaultDbFollowRequest(Base, DbFollowRequest):  # type: ignore
         __tablename__ = follow_requests_table
 
+    quote_revocation_model = None
+    if quote_revocations_table is not None:
+
+        class DefaultDbQuoteRevocation(Base, DbQuoteRevocation):  # type: ignore
+            __tablename__ = quote_revocations_table
+
+        quote_revocation_model = DefaultDbQuoteRevocation
+
     if isinstance(engine, str):
         engine = sa.create_engine(to_sync_url(engine, driver_map), *args, **kwargs)
 
@@ -216,6 +232,7 @@ def init_db_storage(
         activity_model=DefaultDbActivity,
         actor_cache_model=DefaultDbActorCache,
         follow_request_model=DefaultDbFollowRequest,
+        quote_revocation_model=quote_revocation_model,
         session_factory=sessionmaker(bind=engine),
     )
 

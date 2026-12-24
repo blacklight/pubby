@@ -1481,6 +1481,7 @@ dependencies = [
  "futures-timer",
  "http-body-util",
  "pubby-sdk",
+ "rusqlite",
  "serde_json",
  "sha2",
  "tempfile",
@@ -2334,6 +2335,7 @@ checksum = "7cc1186384beb7dd8eedea376413fd654937285ea6c9cfbb928dc3043ea4b606"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 

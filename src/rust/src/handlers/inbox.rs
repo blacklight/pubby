@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use serde_json::{json, Value};
 
-use crate::attribution::validate as validate_attribution;
+use crate::attribution::{attribution_matches, validate as validate_attribution};
 use crate::audience::{is_public, mentioned_actors};
 use crate::cache::{self, DocumentCache};
 use crate::crypto::keys::{load_any_public_key, load_public_key};
@@ -25,7 +25,9 @@ use crate::quotes::{extract_quote_target, FEP_044F_CONTEXT};
 use crate::storage::ActivityPubStorage;
 
 use super::client::get_default_user_agent;
-use super::outbox::build_quote_authorization;
+use super::outbox::{
+    build_quote_authorization, build_quote_reject_activity, quote_authorization_id,
+};
 
 /// Whether `raw` names an ActivityStreams activity type.  This is the
 /// full activity vocabulary, broader than the SDK's own [`ActivityType`]
@@ -150,12 +152,97 @@ pub type OnActivityReceived =
 /// this actor's outbound `Follow`s — `(target_actor_id, accepted)`.
 pub type OnFollowResponse = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
+/// Callback invoked when a remote quoted author rejects a `QuoteRequest`
+/// this actor sent — `(quoted_object_uri, quoting_object_uri, responder_actor_id)`.
+pub type OnQuoteRejected = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+/// Callback invoked when a remote author revokes a `QuoteAuthorization`
+/// it issued to this actor — `(authorization_id, actor_id)`.
+pub type OnQuoteRevoked = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 /// Callback deciding how an incoming `Follow` is handled.
 /// Called with `(target_actor_id, requester_actor_id)` and returns an
 /// optional [`FollowPolicy`]; `None`/unknown resolve to `Accept`.
 /// A callback that fails resolves to `Manual` — a policy failure must not
 /// silently grant a follow.
 pub type FollowPolicyFn = Arc<dyn Fn(&str, &str) -> Option<FollowPolicy> + Send + Sync>;
+
+/// The outcome of a `quote_policy` callback for one inbound
+/// `QuoteRequest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotePolicyDecision {
+    /// Build and deliver the `QuoteAuthorization`/`Accept` as usual.
+    Approve,
+    /// Build and deliver a `Reject(QuoteRequest)`; store nothing.
+    Reject,
+}
+
+/// Callback deciding how an incoming `QuoteRequest` is handled.
+/// Called with `(quoted_object_uri, quoting_object_uri, requester_actor_id)`
+/// and returns an optional [`QuotePolicyDecision`]; `None` falls back to
+/// the `auto_approve_quotes` default. A callback that panics or returns
+/// an unknown value sends no answer — a policy failure must not silently
+/// approve a quote.
+pub type QuotePolicyFn = Arc<dyn Fn(&str, &str, &str) -> Option<QuotePolicyDecision> + Send + Sync>;
+
+/// What an inbound `QuoteRequest` is answered with once the policy hook ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuoteVerdict {
+    /// Build and deliver the `QuoteAuthorization`/`Accept`.
+    Approve,
+    /// Build and deliver a `Reject(QuoteRequest)`; store nothing.
+    Reject,
+    /// Send nothing.
+    Drop,
+}
+
+/// The ID of an embedded object, or a bare ID string; empty otherwise.
+fn object_id(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(m)) => m
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Whether two URLs share an authority (host and port).
+fn same_host(url: &str, other: &str) -> bool {
+    match (url::Url::parse(url), url::Url::parse(other)) {
+        (Ok(a), Ok(b)) => {
+            a.host_str().is_some()
+                && a.host_str() == b.host_str()
+                && a.port_or_known_default() == b.port_or_known_default()
+        }
+        _ => false,
+    }
+}
+
+/// Whether `instrument` is the requester's post quoting `quoted_uri`: it
+/// has the advertised `quoting_uri` as its ID, is attributed to the
+/// requester (any `attributedTo` form the attribution helper accepts —
+/// string, dict or list), lives on the requester's host and carries the
+/// quote target. A missing `attributedTo` is refused.
+fn is_valid_quoting_instrument(
+    instrument: Option<&Value>,
+    requester: &str,
+    quoting_uri: &str,
+    quoted_uri: &str,
+) -> bool {
+    let Some(instrument) = instrument else {
+        return false;
+    };
+    instrument.get("id").and_then(Value::as_str) == Some(quoting_uri)
+        && attribution_matches(
+            instrument.get("attributedTo").unwrap_or(&Value::Null),
+            requester,
+        )
+        && same_host(quoting_uri, requester)
+        && extract_quote_target(instrument).as_deref() == Some(quoted_uri)
+}
 
 /// Options for [`InboxProcessor::with_options`] — groups the
 /// constructor's parameters so call sites stay readable.
@@ -191,12 +278,22 @@ pub struct InboxOptions {
     pub strict_attribution: bool,
     /// Callback deciding how an incoming `Follow` is handled.
     pub follow_policy: Option<FollowPolicyFn>,
+    /// Callback deciding how an incoming `QuoteRequest` is handled.
+    /// When unset (or when it returns `None`), `auto_approve_quotes`
+    /// decides — the back-compat default.
+    pub quote_policy: Option<QuotePolicyFn>,
     /// Hook invoked for every verified inbound activity before the
     /// built-in dispatch (see [`OnActivityReceived`]).
     pub on_activity: Option<OnActivityReceived>,
     /// Callback for `Accept`/`Reject` of this actor's outbound
     /// `Follow`s — `(target_actor_id, accepted)`.
     pub on_follow_response: Option<OnFollowResponse>,
+    /// Callback for a remote quoted author rejecting a `QuoteRequest`
+    /// this actor sent (see [`OnQuoteRejected`]).
+    pub on_quote_rejected: Option<OnQuoteRejected>,
+    /// Callback for a remote author revoking a `QuoteAuthorization`
+    /// it issued (see [`OnQuoteRevoked`]).
+    pub on_quote_revoked: Option<OnQuoteRevoked>,
     /// Wire format for outgoing signed requests (actor fetches and
     /// `Accept`/`Reject` deliveries). Inbound verification accepts both.
     pub signature_scheme: SignatureScheme,
@@ -231,8 +328,11 @@ impl InboxOptions {
             blocked_instances: None,
             strict_attribution: false,
             follow_policy: None,
+            quote_policy: None,
             on_activity: None,
             on_follow_response: None,
+            on_quote_rejected: None,
+            on_quote_revoked: None,
             signature_scheme: SignatureScheme::default(),
             ed25519: None,
         }
@@ -276,12 +376,20 @@ pub struct InboxProcessor {
     pub strict_attribution: bool,
     /// Callback deciding how an incoming `Follow` is handled.
     pub follow_policy: Option<FollowPolicyFn>,
+    /// Callback deciding how an incoming `QuoteRequest` is handled.
+    /// When unset (or when it returns `None`), `auto_approve_quotes`
+    /// decides — the back-compat default.
+    pub quote_policy: Option<QuotePolicyFn>,
     /// Hook invoked for every verified inbound activity before the
     /// built-in dispatch (see [`OnActivityReceived`]).
     pub on_activity: Option<OnActivityReceived>,
     /// Callback for `Accept`/`Reject` of this actor's outbound
     /// `Follow`s — `(target_actor_id, accepted)`.
     pub on_follow_response: Option<OnFollowResponse>,
+    /// Callback for quoted-author rejections (see [`InboxOptions`]).
+    pub on_quote_rejected: Option<OnQuoteRejected>,
+    /// Callback for quote revocations (see [`InboxOptions`]).
+    pub on_quote_revoked: Option<OnQuoteRevoked>,
     /// Wire format for outgoing signed requests (see [`InboxOptions`]).
     pub signature_scheme: SignatureScheme,
     /// Ed25519 identity for outgoing RFC 9421 requests (see [`InboxOptions`]).
@@ -345,8 +453,11 @@ impl InboxProcessor {
             blocked_instances: opts.blocked_instances,
             strict_attribution: opts.strict_attribution,
             follow_policy: opts.follow_policy,
+            quote_policy: opts.quote_policy,
             on_activity: opts.on_activity,
             on_follow_response: opts.on_follow_response,
+            on_quote_rejected: opts.on_quote_rejected,
+            on_quote_revoked: opts.on_quote_revoked,
             signature_scheme: opts.signature_scheme,
             ed25519: opts.ed25519,
             actor_id,
@@ -402,6 +513,18 @@ impl InboxProcessor {
         if let Ok(Some(cached)) = self.storage.get_cached_actor(actor_id, 86400.0) {
             return Some(cached);
         }
+        let data = self.fetch_signed_json(actor_id)?;
+        let _ = self.storage.cache_remote_actor(actor_id, &data, None);
+        Some(data)
+    }
+
+    /// Dereference a remote object by ID, for a quoting post sent as a bare URI.
+    fn fetch_object(&self, object_id: &str) -> Option<Value> {
+        self.fetch_signed_json(object_id).filter(Value::is_object)
+    }
+
+    /// Signed GET of a remote ActivityPub document. `None` on any failure.
+    fn fetch_signed_json(&self, url: &str) -> Option<Value> {
         let base_headers: HashMap<String, String> = [
             ("Accept".into(), ACTIVITYPUB_ACCEPT.into()),
             ("User-Agent".into(), self.user_agent.clone()),
@@ -418,7 +541,7 @@ impl InboxProcessor {
             &self.key_id,
             self.ed25519.as_ref(),
             "GET",
-            actor_id,
+            url,
             None,
             &opts,
         ) {
@@ -428,22 +551,18 @@ impl InboxProcessor {
             }
             Err(_) => return None,
         };
-        match self.http_client.get(actor_id, &headers) {
-            Ok(resp) if resp.is_success() => {
-                let data = resp.json().ok()?;
-                let _ = self.storage.cache_remote_actor(actor_id, &data, None);
-                Some(data)
-            }
+        match self.http_client.get(url, &headers) {
+            Ok(resp) if resp.is_success() => resp.json().ok(),
             Ok(resp) => {
                 if resp.status == 410 {
-                    log::debug!("Actor gone (deleted): {actor_id}");
+                    log::debug!("Gone (deleted): {url}");
                 } else {
-                    log::warn!("Failed to fetch actor {actor_id}: status {}", resp.status);
+                    log::warn!("Failed to fetch {url}: status {}", resp.status);
                 }
                 None
             }
             Err(e) => {
-                log::warn!("Failed to fetch actor {actor_id}: {e}");
+                log::warn!("Failed to fetch {url}: {e}");
                 None
             }
         }
@@ -674,8 +793,51 @@ impl InboxProcessor {
             ActivityType::Update => self.handle_update(&activity),
             ActivityType::QuoteRequest => self.handle_quote_request(&activity, activity_data),
             ActivityType::Accept => self.handle_follow_response(&activity, true),
-            ActivityType::Reject => self.handle_follow_response(&activity, false),
+            ActivityType::Reject => self.handle_reject(&activity),
         }
+    }
+
+    /// Handle `Reject`: a rejected `QuoteRequest` this actor sent, or a
+    /// rejected `Follow`.
+    fn handle_reject(&self, activity: &Activity) -> Result<Option<Value>> {
+        match activity.object.get("type").and_then(Value::as_str) {
+            Some(t) if t.eq_ignore_ascii_case("quoterequest") => {
+                self.handle_quote_rejection(activity)
+            }
+            _ => self.handle_follow_response(activity, false),
+        }
+    }
+
+    /// Handle a `Reject` of a `QuoteRequest` this actor sent (FEP-044f).
+    ///
+    /// The embedded request must name this actor as its requester and
+    /// carry a non-empty instrument, and only a responder on the quoted
+    /// object's host may reject, so a third party cannot cancel someone
+    /// else's quote. The responder is not checked against the quoted
+    /// author itself — the application should compare it with the author
+    /// it stored for the request.
+    fn handle_quote_rejection(&self, activity: &Activity) -> Result<Option<Value>> {
+        let requester = object_id(activity.object.get("actor"));
+        let quoted = object_id(activity.object.get("object"));
+        let quoting = object_id(activity.object.get("instrument"));
+        if requester != self.actor_id
+            || quoted.is_empty()
+            || quoting.is_empty()
+            || !same_host(&quoted, &activity.actor)
+        {
+            log::info!("Ignoring QuoteRequest Reject from {}", activity.actor);
+            return Ok(None);
+        }
+        log::info!(
+            "Quote of {quoted} by {quoting} rejected by {}",
+            activity.actor
+        );
+        if let Some(cb) = &self.on_quote_rejected {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cb(&quoted, &quoting, &activity.actor)
+            }));
+        }
+        Ok(None)
     }
 
     /// Handle `Accept`/`Reject` of a `Follow` this actor sent.
@@ -856,6 +1018,38 @@ impl InboxProcessor {
                     "follow_policy callback failed for {requester_actor_id} -> {target_actor_id}; marking the request pending"
                 );
                 FollowPolicy::Manual
+            }
+        }
+    }
+
+    /// Evaluate the configured `quote_policy` callback. A callback that
+    /// returns `None`, or no callback at all, defers to `auto_approve_quotes`.
+    /// A callback that panics or returns an unknown value gets no answer.
+    fn resolve_quote_verdict(
+        &self,
+        quoted_uri: &str,
+        quoting_uri: &str,
+        requester_actor_id: &str,
+    ) -> QuoteVerdict {
+        let default = if self.auto_approve_quotes {
+            QuoteVerdict::Approve
+        } else {
+            QuoteVerdict::Drop
+        };
+        let Some(cb) = &self.quote_policy else {
+            return default;
+        };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cb(quoted_uri, quoting_uri, requester_actor_id)
+        })) {
+            Ok(None) => default,
+            Ok(Some(QuotePolicyDecision::Approve)) => QuoteVerdict::Approve,
+            Ok(Some(QuotePolicyDecision::Reject)) => QuoteVerdict::Reject,
+            Err(_) => {
+                log::warn!(
+                    "quote_policy callback failed for {requester_actor_id} on {quoted_uri}; no answer sent"
+                );
+                QuoteVerdict::Drop
             }
         }
     }
@@ -1241,6 +1435,15 @@ impl InboxProcessor {
             _ => return Ok(None),
         };
 
+        if let Some(cb) = &self.on_quote_revoked {
+            if !target.is_empty() && target != activity.actor && same_host(&target, &activity.actor)
+            {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    cb(&target, &activity.actor)
+                }));
+            }
+        }
+
         if target == activity.actor {
             // The remote actor deleted its own actor document — it can no
             // longer follow this local actor, so drop the follow record.
@@ -1316,32 +1519,8 @@ impl InboxProcessor {
 
     /// Handle an incoming `QuoteRequest` activity (FEP-044f).
     fn handle_quote_request(&self, activity: &Activity, raw: &Value) -> Result<Option<Value>> {
-        if !self.auto_approve_quotes {
-            log::info!(
-                "QuoteRequest from {} ignored (auto_approve disabled)",
-                activity.actor
-            );
-            return Ok(None);
-        }
-
-        let quoted_uri = match &activity.object {
-            Value::String(s) => s.clone(),
-            Value::Object(m) => m
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            _ => String::new(),
-        };
-        let quoting_uri = match raw.get("instrument") {
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Object(m)) => m
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            _ => String::new(),
-        };
+        let quoted_uri = object_id(Some(&activity.object));
+        let quoting_uri = object_id(raw.get("instrument"));
 
         if quoted_uri.is_empty() || quoting_uri.is_empty() {
             log::info!("QuoteRequest missing object or instrument — ignoring");
@@ -1356,6 +1535,58 @@ impl InboxProcessor {
         if !self.is_local_follow_target(&quoted_uri) {
             log::info!("QuoteRequest for non-local object {quoted_uri} — ignoring");
             return Ok(None);
+        }
+
+        // Dereferencing happens only after the host check: a foreign
+        // instrument could never be accepted, so it is never fetched.
+        let instrument = match raw.get("instrument") {
+            Some(Value::String(s)) => {
+                if !same_host(s, &activity.actor) {
+                    log::warn!(
+                        "QuoteRequest {} from {}: quoting post {quoting_uri} is not on the requester's host; ignoring",
+                        activity.id,
+                        activity.actor
+                    );
+                    return Ok(None);
+                }
+                self.fetch_object(s)
+            }
+            Some(v @ Value::Object(_)) => Some(v.clone()),
+            _ => None,
+        };
+        if !is_valid_quoting_instrument(
+            instrument.as_ref(),
+            &activity.actor,
+            &quoting_uri,
+            &quoted_uri,
+        ) {
+            log::warn!(
+                "QuoteRequest {} from {}: quoting post {quoting_uri} does not quote {quoted_uri} as its author; ignoring",
+                activity.id,
+                activity.actor
+            );
+            return Ok(None);
+        }
+
+        let auth_id = quote_authorization_id(&self.actor_id, &quoting_uri, &quoted_uri);
+        if self.storage.is_quote_revoked(&auth_id)? {
+            log::info!(
+                "QuoteRequest {} from {}: quote of {quoted_uri} was revoked; rejecting",
+                activity.id,
+                activity.actor
+            );
+            return self.reject_quote_request(activity, raw);
+        }
+
+        match self.resolve_quote_verdict(&quoted_uri, &quoting_uri, &activity.actor) {
+            QuoteVerdict::Reject => {
+                return self.reject_quote_request(activity, raw);
+            }
+            QuoteVerdict::Approve => {}
+            QuoteVerdict::Drop => {
+                log::info!("QuoteRequest from {} not answered", activity.actor);
+                return Ok(None);
+            }
         }
 
         let Some(actor_data) = self.fetch_actor(&activity.actor) else {
@@ -1374,19 +1605,27 @@ impl InboxProcessor {
             &self.actor_id,
             &quoting_uri,
             &quoted_uri,
-            None,
+            Some(&auth_id),
             None,
             None,
             None,
         );
-        let auth_id = authorization
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
 
         self.storage
             .store_quote_authorization(&auth_id, &authorization)?;
+
+        // The author may have revoked the quote while this request was in
+        // flight (policy callback, actor fetch): a redelivered request
+        // must not resurrect it. The file adapter refuses to overwrite
+        // the tombstone; SQL backends keep the stamp hidden behind the
+        // marker — either way the re-check catches it.
+        if self.storage.is_quote_revoked(&auth_id)? {
+            log::info!(
+                "QuoteRequest {}: quote of {quoted_uri} was revoked while the request was in flight; rejecting",
+                activity.id
+            );
+            return self.reject_quote_request(activity, raw);
+        }
 
         let accept_activity = json!({
             "@context": FEP_044F_CONTEXT.clone(),
@@ -1404,6 +1643,30 @@ impl InboxProcessor {
         );
         let _ = self.deliver_to_inbox(&inbox_url, &accept_activity);
         Ok(Some(accept_activity))
+    }
+
+    /// Build and deliver a `Reject` answering a `QuoteRequest`.
+    fn reject_quote_request(&self, activity: &Activity, raw: &Value) -> Result<Option<Value>> {
+        let Some(actor_data) = self.fetch_actor(&activity.actor) else {
+            log::warn!(
+                "Cannot fetch actor to reject QuoteRequest: {}",
+                activity.actor
+            );
+            return Ok(None);
+        };
+        let inbox = Actor::from_json(&actor_data).inbox;
+        if inbox.is_empty() {
+            log::warn!("Cannot send Reject: no inbox for {}", activity.actor);
+            return Ok(None);
+        }
+        let reject_activity = build_quote_reject_activity(&self.actor_id, raw, None);
+        log::info!(
+            "Rejecting QuoteRequest {} from {} → {inbox}",
+            activity.id,
+            activity.actor
+        );
+        let _ = self.deliver_to_inbox(&inbox, &reject_activity);
+        Ok(Some(reject_activity))
     }
 
     /// Deliver an activity to a remote inbox.
@@ -1665,5 +1928,489 @@ mod tests {
                 "{scheme:?} accepted a tampered body"
             );
         }
+    }
+
+    // ---------- QuoteRequest policy tests ----------
+
+    const LOCAL_ACTOR: &str = "https://yonder.example/ap/actor";
+    const QUOTED: &str = "https://yonder.example/ap/objects/1";
+    const QUOTING: &str = "https://remote.example/ap/objects/9";
+
+    /// A processor whose requester actor is cached with a loopback
+    /// inbox: delivery fails fast (private targets are blocked by
+    /// default) without touching the network.
+    fn quote_processor(
+        storage: Arc<dyn ActivityPubStorage>,
+        auto_approve: bool,
+        policy: Option<QuotePolicyFn>,
+    ) -> InboxProcessor {
+        storage
+            .cache_remote_actor(
+                ACTOR,
+                &json!({
+                    "id": ACTOR,
+                    "inbox": "http://127.0.0.1:9/inbox",
+                }),
+                None,
+            )
+            .unwrap();
+        let (local_key, _) = generate_rsa_keypair(1024).unwrap();
+        let mut opts = InboxOptions::new(
+            storage,
+            LOCAL_ACTOR,
+            local_key,
+            format!("{LOCAL_ACTOR}#main-key"),
+        );
+        opts.auto_approve_quotes = auto_approve;
+        opts.quote_policy = policy;
+        InboxProcessor::with_options(opts)
+    }
+
+    fn quote_request() -> (Activity, Value) {
+        quote_request_with(json!({
+            "id": "https://remote.example/ap/objects/9",
+            "type": "Note",
+            "attributedTo": ACTOR,
+            "quote": QUOTED,
+        }))
+    }
+
+    fn quote_request_with(instrument: Value) -> (Activity, Value) {
+        let raw = json!({
+            "id": "https://remote.example/ap/activities/qr-1",
+            "type": "QuoteRequest",
+            "actor": ACTOR,
+            "object": QUOTED,
+            "instrument": instrument,
+        });
+        let activity = Activity {
+            id: raw["id"].as_str().unwrap().to_string(),
+            activity_type: "QuoteRequest".to_string(),
+            actor: ACTOR.to_string(),
+            object: json!(QUOTED),
+            ..Default::default()
+        };
+        (activity, raw)
+    }
+
+    fn stored_authorization_count(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir.join("quote_authorizations"))
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn quote_policy_reject_returns_a_reject_activity_and_stores_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let policy: QuotePolicyFn = Arc::new(|quoted: &str, quoting: &str, requester: &str| {
+            assert_eq!(quoted, QUOTED);
+            assert_eq!(quoting, QUOTING);
+            assert_eq!(requester, ACTOR);
+            Some(QuotePolicyDecision::Reject)
+        });
+        let inbox = quote_processor(storage, true, Some(policy));
+        let (activity, raw) = quote_request();
+
+        let reject = inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reject["type"], "Reject");
+        assert_eq!(reject["actor"], LOCAL_ACTOR);
+        assert_eq!(reject["to"], json!([ACTOR]));
+        assert_eq!(reject["object"], raw);
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn quote_policy_approve_overrides_a_disabled_auto_approve() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let policy: QuotePolicyFn =
+            Arc::new(|_: &str, _: &str, _: &str| Some(QuotePolicyDecision::Approve));
+        let inbox = quote_processor(storage.clone(), false, Some(policy));
+        let (activity, raw) = quote_request();
+
+        let accept = inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .unwrap();
+        assert_eq!(accept["type"], "Accept");
+        assert_eq!(accept["object"], raw);
+        let auth_id = accept["result"].as_str().unwrap();
+        assert!(storage.get_quote_authorization(auth_id).unwrap().is_some());
+    }
+
+    #[test]
+    fn quote_policy_none_falls_back_to_the_auto_approve_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let policy: QuotePolicyFn = Arc::new(|_: &str, _: &str, _: &str| None);
+        let (activity, raw) = quote_request();
+
+        // Default on: the request is accepted as before.
+        let inbox = quote_processor(storage.clone(), true, Some(policy));
+        assert_eq!(
+            inbox
+                .handle_quote_request(&activity, &raw)
+                .unwrap()
+                .unwrap()["type"],
+            "Accept"
+        );
+
+        // Default off: the request is ignored, as before.
+        let inbox = quote_processor(
+            storage,
+            false,
+            Some(Arc::new(|_: &str, _: &str, _: &str| None)),
+        );
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn quote_policy_unset_keeps_the_auto_approve_back_compat() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let (activity, raw) = quote_request();
+
+        let inbox = quote_processor(storage.clone(), true, None);
+        let accept = inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .unwrap();
+        assert_eq!(accept["type"], "Accept");
+        let auth_id = accept["result"].as_str().unwrap();
+        assert!(storage.get_quote_authorization(auth_id).unwrap().is_some());
+
+        let inbox = quote_processor(storage, false, None);
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn quote_policy_panic_sends_no_answer_even_with_auto_approve() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let policy: QuotePolicyFn = Arc::new(|_: &str, _: &str, _: &str| panic!("boom"));
+        let inbox = quote_processor(storage, true, Some(policy));
+        let (activity, raw) = quote_request();
+
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn instrument_attributed_to_someone_else_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let inbox = quote_processor(storage, true, None);
+        let (activity, raw) = quote_request_with(json!({
+            "id": "https://remote.example/ap/objects/9",
+            "type": "Note",
+            "attributedTo": "https://remote.example/ap/users/eve",
+            "quote": QUOTED,
+        }));
+
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn instrument_quoting_another_object_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let inbox = quote_processor(storage, true, None);
+        let (activity, raw) = quote_request_with(json!({
+            "id": "https://remote.example/ap/objects/9",
+            "type": "Note",
+            "attributedTo": ACTOR,
+            "quote": "https://yonder.example/ap/objects/2",
+        }));
+
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn instrument_on_another_host_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let inbox = quote_processor(storage, true, None);
+        let (activity, raw) = quote_request_with(json!({
+            "id": "https://elsewhere.example/ap/objects/9",
+            "type": "Note",
+            "attributedTo": ACTOR,
+            "quote": QUOTED,
+        }));
+
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn undereferenceable_bare_instrument_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let inbox = quote_processor(storage, true, None);
+        let (activity, raw) = quote_request_with(json!("http://127.0.0.1:9/objects/9"));
+
+        assert!(inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .is_none());
+        assert_eq!(stored_authorization_count(dir.path()), 0);
+    }
+
+    #[test]
+    fn quoted_author_rejection_fires_the_callback() {
+        const REMOTE_AUTHOR: &str = "https://remote.example/ap/actor";
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, String, String)>::new()));
+        let sink = seen.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_rejected =
+                Some(Arc::new(move |quoted: &str, quoting: &str, by: &str| {
+                    sink.lock()
+                        .unwrap()
+                        .push((quoted.into(), quoting.into(), by.into()));
+                }));
+        });
+        let rejection = Activity {
+            id: "https://remote.example/ap/activities/rej-1".into(),
+            activity_type: "Reject".into(),
+            actor: REMOTE_AUTHOR.into(),
+            object: json!({
+                "type": "QuoteRequest",
+                "actor": LOCAL_ACTOR,
+                "object": "https://remote.example/ap/objects/1",
+                "instrument": format!("{LOCAL_ACTOR}/statuses/1"),
+            }),
+            ..Default::default()
+        };
+
+        inbox.handle_reject(&rejection).unwrap();
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(
+                "https://remote.example/ap/objects/1".to_string(),
+                format!("{LOCAL_ACTOR}/statuses/1"),
+                REMOTE_AUTHOR.to_string(),
+            )]
+        );
+    }
+
+    #[test]
+    fn rejection_from_a_third_party_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_rejected = Some(Arc::new(move |_: &str, _: &str, _: &str| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        });
+        let rejection = Activity {
+            id: "https://evil.example/ap/activities/rej-1".into(),
+            activity_type: "Reject".into(),
+            actor: "https://evil.example/ap/actor".into(),
+            object: json!({
+                "type": "QuoteRequest",
+                "object": "https://remote.example/ap/objects/1",
+                "instrument": format!("{LOCAL_ACTOR}/statuses/1"),
+            }),
+            ..Default::default()
+        };
+
+        inbox.handle_reject(&rejection).unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn rejection_of_another_actors_request_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_rejected = Some(Arc::new(move |_: &str, _: &str, _: &str| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        });
+        let rejection = Activity {
+            id: "https://remote.example/ap/activities/rej-2".into(),
+            activity_type: "Reject".into(),
+            actor: ACTOR.into(),
+            object: json!({
+                "type": "QuoteRequest",
+                "actor": "https://third.example/ap/actor",
+                "object": "https://remote.example/ap/objects/1",
+                "instrument": "https://third.example/statuses/1",
+            }),
+            ..Default::default()
+        };
+
+        inbox.handle_reject(&rejection).unwrap();
+
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a rejection of a request this actor never sent must not fire"
+        );
+    }
+
+    #[test]
+    fn rejection_without_an_instrument_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_rejected = Some(Arc::new(move |_: &str, _: &str, _: &str| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        });
+        let rejection = Activity {
+            id: "https://remote.example/ap/activities/rej-3".into(),
+            activity_type: "Reject".into(),
+            actor: ACTOR.into(),
+            object: json!({
+                "type": "QuoteRequest",
+                "actor": LOCAL_ACTOR,
+                "object": "https://remote.example/ap/objects/1",
+            }),
+            ..Default::default()
+        };
+
+        inbox.handle_reject(&rejection).unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn list_attributedto_instrument_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let inbox = quote_processor(storage.clone(), true, None);
+        let (activity, raw) = quote_request_with(json!({
+            "id": QUOTING,
+            "type": "Note",
+            "attributedTo": [{"id": ACTOR}],
+            "quote": QUOTED,
+        }));
+
+        let accept = inbox
+            .handle_quote_request(&activity, &raw)
+            .unwrap()
+            .expect("a list attributedTo naming the requester is valid");
+        assert_eq!(accept["type"], "Accept");
+        assert!(storage
+            .get_quote_authorization(accept["result"].as_str().unwrap())
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn delete_of_an_authorization_from_its_issuer_fires_the_callback() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let sink = seen.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_revoked = Some(Arc::new(move |id: &str, by: &str| {
+                sink.lock().unwrap().push((id.into(), by.into()));
+            }));
+        });
+        let auth = "https://remote.example/ap/actor/quote_authorizations/1";
+        let delete = Activity {
+            id: "https://remote.example/ap/activities/del-1".into(),
+            activity_type: "Delete".into(),
+            actor: ACTOR.into(),
+            object: json!(auth),
+            ..Default::default()
+        };
+
+        inbox.handle_delete(&delete).unwrap();
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(auth.to_string(), ACTOR.to_string())]
+        );
+    }
+
+    #[test]
+    fn delete_naming_an_id_on_another_host_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage: Arc<dyn ActivityPubStorage> =
+            Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let inbox = callback_processor(storage, move |opts| {
+            opts.on_quote_revoked = Some(Arc::new(move |_: &str, _: &str| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        });
+        let delete = Activity {
+            id: "https://remote.example/ap/activities/del-1".into(),
+            activity_type: "Delete".into(),
+            actor: ACTOR.into(),
+            object: json!(format!("{LOCAL_ACTOR}/quote_authorizations/1")),
+            ..Default::default()
+        };
+
+        inbox.handle_delete(&delete).unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    fn callback_processor(
+        storage: Arc<dyn ActivityPubStorage>,
+        configure: impl FnOnce(&mut InboxOptions),
+    ) -> InboxProcessor {
+        let (local_key, _) = generate_rsa_keypair(1024).unwrap();
+        let mut opts = InboxOptions::new(
+            storage,
+            LOCAL_ACTOR,
+            local_key,
+            format!("{LOCAL_ACTOR}#main-key"),
+        );
+        configure(&mut opts);
+        InboxProcessor::with_options(opts)
     }
 }

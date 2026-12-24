@@ -50,10 +50,13 @@ pub use handlers::inbox::ActivityDisposition;
 pub use handlers::outbox::{
     build_announce_activity, build_announce_activity_nested, build_delete_activity,
     build_dislike_activity, build_like_activity, build_quote_authorization,
-    build_quote_request_activity, build_undo_activity, build_update_activity, collect_inboxes,
-    deliver_activity, DeliveryOutcome,
+    build_quote_reject_activity, build_quote_request_activity, build_quote_revoke_activity,
+    build_undo_activity, build_update_activity, collect_inboxes, deliver_activity,
+    quote_authorization_id, DeliveryOutcome,
 };
-pub use handlers::{ActivityPubHandler, ActorResolver, MultiActorHandler};
+pub use handlers::{
+    ActivityPubHandler, ActorResolver, MultiActorHandler, OnQuoteRejected, OnQuoteRevoked,
+};
 pub use model::{
     Activity, ActivityType, Actor, ActorConfig, DeliveryStatus, FollowPolicy, FollowRequest,
     Follower, Interaction, InteractionStatus, InteractionType, Object, ObjectType, AP_CONTEXT,
@@ -61,8 +64,9 @@ pub use model::{
 };
 pub use moderation::{extract_domain, is_domain_blocked, normalize_domain};
 pub use quotes::{
-    allow_public_quotes, extract_quote_target, set_quote_target, PUBLIC_QUOTE_POLICY,
-    QUOTE_FIELD_KEYS,
+    allow_public_quotes, extract_quote_target, interaction_policy, is_quote_revocation_marker,
+    quote_revocation_marker, set_quote_target, QuotePolicy, PUBLIC_QUOTE_POLICY, QUOTE_FIELD_KEYS,
+    QUOTE_POLICIES,
 };
 pub use rate_limit::RateLimiter;
 pub use storage::ActivityPubStorage;

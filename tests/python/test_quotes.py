@@ -16,8 +16,14 @@ from pubby import (
     extract_quote_target,
     set_quote_target,
 )
-from pubby.handlers._outbox import OutboxProcessor
-from pubby.quotes import FEP_044F_CONTEXT, QUOTE_FIELD_KEYS
+from pubby._model import AS_PUBLIC
+from pubby.handlers._outbox import OutboxProcessor, build_quote_reject_activity
+from pubby.quotes import (
+    FEP_044F_CONTEXT,
+    QUOTE_FIELD_KEYS,
+    QUOTE_POLICIES,
+    interaction_policy,
+)
 
 ACTOR = "https://blog.example.com/ap/actor"
 QUOTED = "https://blog.example.com/post/1"
@@ -81,6 +87,117 @@ class TestAllowPublicQuotes:
         obj = allow_public_quotes({})
         obj["interactionPolicy"]["canQuote"]["manualApproval"].append("x")
         assert PUBLIC_QUOTE_POLICY["canQuote"]["manualApproval"] == []
+
+
+class TestInteractionPolicy:
+    def test_anyone_matches_public_constant(self):
+        assert interaction_policy("anyone", ACTOR) == PUBLIC_QUOTE_POLICY
+
+    def test_local_preapproves_author_only(self):
+        policy = interaction_policy("local", ACTOR)
+        assert policy["canQuote"]["automaticApproval"] == [ACTOR]
+        assert policy["canQuote"]["manualApproval"] == []
+        assert policy == interaction_policy("nobody", ACTOR)
+
+    def test_local_and_mentioned_never_advertise_public(self):
+        for policy in ("local", "mentioned"):
+            can_quote = interaction_policy(policy, ACTOR)["canQuote"]
+            assert AS_PUBLIC not in can_quote["automaticApproval"]
+            assert AS_PUBLIC not in can_quote["manualApproval"]
+
+    def test_anyone_ignores_author(self):
+        assert interaction_policy("anyone", ACTOR) == interaction_policy(
+            "anyone", "https://other.example/users/x"
+        )
+
+    def test_nobody_preapproves_author_only(self):
+        policy = interaction_policy("nobody", ACTOR)
+        assert policy["canQuote"]["automaticApproval"] == [ACTOR]
+        assert policy["canQuote"]["manualApproval"] == []
+
+    def test_mentioned_preapproves_author_and_mentioned_actors(self):
+        mentioned = "https://other.example/users/x"
+        policy = interaction_policy(
+            "mentioned", ACTOR, mentioned_ids=[mentioned, ACTOR]
+        )
+        assert policy["canQuote"]["automaticApproval"] == [ACTOR, mentioned]
+        assert policy["canQuote"]["manualApproval"] == []
+
+    def test_mentioned_without_mentions_preapproves_author_only(self):
+        policy = interaction_policy("mentioned", ACTOR)
+        assert policy["canQuote"]["automaticApproval"] == [ACTOR]
+        assert policy["canQuote"]["manualApproval"] == []
+
+    def test_followers_uses_followers_uri(self):
+        followers = f"{ACTOR}/followers"
+        policy = interaction_policy("followers", ACTOR, followers_uri=followers)
+        assert policy["canQuote"]["automaticApproval"] == [followers]
+        assert policy["canQuote"]["manualApproval"] == []
+
+    def test_followers_falls_back_to_author_without_uri(self):
+        policy = interaction_policy("followers", ACTOR, followers_uri=None)
+        assert policy["canQuote"]["automaticApproval"] == [ACTOR]
+
+    def test_unknown_policy_raises(self):
+        with pytest.raises(ValueError):
+            interaction_policy("everyone", ACTOR)
+
+    def test_vocabulary_has_five_levels(self):
+        assert QUOTE_POLICIES == (
+            "anyone",
+            "followers",
+            "local",
+            "mentioned",
+            "nobody",
+        )
+        for policy in QUOTE_POLICIES:
+            assert "canQuote" in interaction_policy(policy, ACTOR)
+
+
+class TestBuildQuoteRejectActivity:
+    def test_fields_and_default_addressing(self):
+        request = {
+            "id": f"{QUOTER}/statuses/1/quote",
+            "type": "QuoteRequest",
+            "actor": QUOTER,
+            "object": QUOTED,
+            "instrument": f"{QUOTER}/statuses/1",
+        }
+        activity = build_quote_reject_activity(ACTOR, request)
+        assert activity["type"] == "Reject"
+        assert activity["actor"] == ACTOR
+        assert activity["to"] == [QUOTER]
+        assert activity["object"] is request
+        assert activity["id"].startswith(f"{ACTOR}/activities/")
+
+    def test_missing_requester_leaves_no_recipient(self):
+        request = {"type": "QuoteRequest", "object": QUOTED}
+        activity = build_quote_reject_activity(ACTOR, request)
+        assert activity["to"] == []
+
+    def test_context_declares_fep044f_terms(self):
+        request = {"type": "QuoteRequest", "actor": QUOTER}
+        activity = build_quote_reject_activity(ACTOR, request)
+        assert activity["@context"] == FEP_044F_CONTEXT
+        terms = activity["@context"][1]
+        assert terms["QuoteRequest"] == "https://w3id.org/fep/044f#QuoteRequest"
+
+    def test_explicit_id_and_context(self):
+        request = {"type": "QuoteRequest", "actor": QUOTER}
+        activity = build_quote_reject_activity(
+            ACTOR,
+            request,
+            activity_id=f"{ACTOR}/activities/reject-1",
+            context=["https://www.w3.org/ns/activitystreams"],
+        )
+        assert activity["id"] == f"{ACTOR}/activities/reject-1"
+        assert activity["@context"] == ["https://www.w3.org/ns/activitystreams"]
+
+    def test_outbox_processor_binds_actor(self, outbox_processor):
+        request = {"type": "QuoteRequest", "actor": QUOTER}
+        activity = outbox_processor.build_quote_reject_activity(request)
+        assert activity["actor"] == ACTOR
+        assert activity["to"] == [QUOTER]
 
 
 class TestBuildQuoteRequestActivity:

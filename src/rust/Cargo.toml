@@ -33,7 +33,7 @@ idna = "1"
 base64 = "0.22"
 regex = "1"
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 chrono = { version = "0.4", features = ["serde"] }
 ureq = "3"
 minijinja = "2"

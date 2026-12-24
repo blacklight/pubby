@@ -38,7 +38,7 @@ from ._discovery import (
     build_webfinger_response,
 )
 from ._inbox import InboxProcessor
-from ._outbox import OutboxProcessor
+from ._outbox import OutboxProcessor, build_quote_revoke_activity
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +106,21 @@ class ActivityPubHandler:
         every local target defaults to :attr:`FollowPolicy.MANUAL` so the
         advertised ``manuallyApprovesFollowers`` flag is actually
         enforced.
+    :param quote_policy: Optional callback deciding how an incoming
+        ``QuoteRequest`` for a local object is handled, forwarded to the
+        inbox processor. Called with ``(quoted_object_uri,
+        quoting_object_uri, requester_actor_id)``; return ``"approve"``,
+        ``"reject"`` or ``None``. When unset, ``auto_approve_quotes``
+        keeps deciding alone (back-compat). A callback that raises or
+        returns an unknown value sends no answer.
+    :param on_quote_rejected: Optional callback fired when a remote
+        quoted author rejects a ``QuoteRequest`` this actor sent —
+        ``(quoted_object_uri, quoting_object_uri, responder_actor_id)``.
+        Only fires when the embedded request names this actor and
+        carries a non-empty instrument.
+    :param on_quote_revoked: Optional callback fired when a remote author
+        revokes a ``QuoteAuthorization`` it issued to this actor —
+        ``(authorization_id, actor_id)``.
     :param document_cache: Optional :class:`pubby.cache.DocumentCache`
         used by the framework adapters for dereference endpoints. The
         handler only needs it to invalidate the actor, WebFinger and
@@ -144,6 +159,9 @@ class ActivityPubHandler:
         follow_policy: Optional[
             Callable[[str, str], Optional[Union[FollowPolicy, str]]]
         ] = None,
+        quote_policy: Optional[Callable[[str, str, str], Optional[str]]] = None,
+        on_quote_rejected: Optional[Callable[[str, str, str], None]] = None,
+        on_quote_revoked: Optional[Callable[[str, str], None]] = None,
         document_cache: Optional[_cache.DocumentCache] = None,
         allow_private_targets: bool = False,
         on_activity=None,
@@ -266,6 +284,9 @@ class ActivityPubHandler:
                     (lambda *_: FollowPolicy.MANUAL) if self.manually_approves else None
                 )
             ),
+            quote_policy=quote_policy,
+            on_quote_rejected=on_quote_rejected,
+            on_quote_revoked=on_quote_revoked,
             document_cache=document_cache,
         )
 
@@ -616,6 +637,68 @@ class ActivityPubHandler:
         :return: The JSON-LD document, or None if not found.
         """
         return self.storage.get_quote_authorization(authorization_id)
+
+    def revoke_quote_authorization(
+        self,
+        authorization_id: str,
+        quoting_actor_id: str,
+        extra_recipients: Optional[Collection[str]] = None,
+    ) -> bool:
+        """
+        Revoke a ``QuoteAuthorization`` this actor issued (FEP-044f).
+
+        Deletes the stored authorization so it is no longer served, records
+        the revocation so a repeated request for the same quoting post is
+        refused instead of approved again (until
+        ``storage.clear_quote_revoked`` is called), drops the cached
+        document, and sends a ``Delete`` naming the authorization ID to the
+        quoting post's author. The quoting post itself is not modified:
+        updating it is the application's job. Calling it again on an
+        already-revoked authorization sends the ``Delete`` again, so a
+        failed delivery can be retried by calling this method once more.
+
+        :param authorization_id: The authorization's ID (URL).
+        :param quoting_actor_id: The actor ID (URL) of the author of the
+            quoting post, who receives the ``Delete``.
+        :param extra_recipients: Optional further actor IDs to address —
+            the FEP says the ``Delete`` SHOULD also reach anyone likely to
+            have accessed the quote post. Collection URLs are not expanded;
+            pass actor IDs.
+        :return: ``True`` if an authorization was revoked — or was already
+            revoked, in which case the ``Delete`` is sent again (delivery
+            is idempotent) — ``False`` if nothing is stored or revoked
+            under that ID.
+        :raises ValueError: If the authorization was not issued by this actor.
+        :raises NotImplementedError: If the storage backend does not implement
+            ``mark_quote_revoked``.
+        """
+        stored = self.storage.get_quote_authorization(authorization_id)
+        if stored is not None:
+            if stored.get("attributedTo") != self.actor_id:
+                raise ValueError(
+                    f"QuoteAuthorization {authorization_id} was not issued by "
+                    f"{self.actor_id}"
+                )
+            if not self.storage.mark_quote_revoked(authorization_id):
+                return False
+            self._invalidate_cached_documents(
+                _cache.quote_authorization_key(authorization_id)
+            )
+        elif not (
+            authorization_id.startswith(f"{self.actor_id}/quote_authorizations/")
+            and self.storage.is_quote_revoked(authorization_id)
+        ):
+            # Neither stored nor revoked: nothing under this ID to revoke.
+            return False
+        self.outbox.deliver_addressed(
+            build_quote_revoke_activity(
+                self.actor_id,
+                authorization_id,
+                quoting_actor_id,
+                extra_recipients=extra_recipients,
+            )
+        )
+        return True
 
     # ---------- Rendering ----------
 

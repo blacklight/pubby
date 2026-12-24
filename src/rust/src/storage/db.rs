@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::error::{ActivityPubError, Result};
 use crate::model::{FollowRequest, Follower, Interaction, InteractionStatus, InteractionType};
+use crate::quotes::quote_revocation_marker;
 
 use super::ActivityPubStorage;
 
@@ -71,6 +72,11 @@ CREATE TABLE IF NOT EXISTS actor_cache (
     actor_id TEXT PRIMARY KEY,
     actor_data TEXT NOT NULL,
     fetched_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quote_revocations (
+    authorization_id TEXT PRIMARY KEY,
+    authorization_data TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_interactions_target ON interactions(target_resource);
 CREATE INDEX IF NOT EXISTS ix_interactions_object ON interactions(object_id);
@@ -738,6 +744,9 @@ impl ActivityPubStorage for SqliteActivityPubStorage {
     }
 
     fn get_quote_authorization(&self, authorization_id: &str) -> Result<Option<Value>> {
+        if self.is_quote_revoked(authorization_id)? {
+            return Ok(None);
+        }
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         // Python reads authorizations back from `activities`.
         if let Ok(data) = conn.query_row(
@@ -767,5 +776,125 @@ impl ActivityPubStorage for SqliteActivityPubStorage {
             )
             .ok()
             .map(|s| parse_json_value(&s)))
+    }
+
+    fn delete_quote_authorization(&self, authorization_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut deleted = conn
+            .execute(
+                "DELETE FROM activities WHERE activity_id = ?1",
+                params![authorization_id],
+            )
+            .map_err(err)?;
+        let has_legacy = conn
+            .query_row::<i64, _, _>(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='quote_authorizations'",
+                [],
+                |r| r.get(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if has_legacy {
+            deleted += conn
+                .execute(
+                    "DELETE FROM quote_authorizations WHERE authorization_id = ?1",
+                    params![authorization_id],
+                )
+                .map_err(err)?;
+        }
+        Ok(deleted > 0)
+    }
+
+    fn mark_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction().map_err(err)?;
+        // A stamp may live only in the legacy table used by earlier Rust
+        // releases — `get_quote_authorization` serves it, so it must be
+        // revocable too.
+        let has_legacy = tx
+            .query_row::<i64, _, _>(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='quote_authorizations'",
+                [],
+                |r| r.get(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        let mut stored: i64 = tx
+            .query_row(
+                "SELECT count(*) FROM activities WHERE activity_id = ?1",
+                params![authorization_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if has_legacy {
+            let legacy_stored: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM quote_authorizations WHERE authorization_id = ?1",
+                    params![authorization_id],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            stored += legacy_stored;
+        }
+        let revoked: i64 = tx
+            .query_row(
+                "SELECT count(*) FROM quote_revocations WHERE authorization_id = ?1",
+                params![authorization_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if stored == 0 && revoked == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO quote_revocations (authorization_id, authorization_data, created_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(authorization_id) DO UPDATE SET authorization_data = excluded.authorization_data",
+            params![
+                authorization_id,
+                to_json_text(&quote_revocation_marker(authorization_id)),
+                crate::model::dt_to_iso(&Utc::now())
+            ],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "DELETE FROM activities WHERE activity_id = ?1",
+            params![authorization_id],
+        )
+        .map_err(err)?;
+        if has_legacy {
+            tx.execute(
+                "DELETE FROM quote_authorizations WHERE authorization_id = ?1",
+                params![authorization_id],
+            )
+            .map_err(err)?;
+        }
+        // One transaction: a failed marker write must not leave the
+        // authorization deleted but the revocation unrecorded.
+        tx.commit().map_err(err)?;
+        Ok(true)
+    }
+
+    fn is_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM quote_revocations WHERE authorization_id = ?1",
+                params![authorization_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        Ok(count > 0)
+    }
+
+    fn clear_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let deleted = conn
+            .execute(
+                "DELETE FROM quote_revocations WHERE authorization_id = ?1",
+                params![authorization_id],
+            )
+            .map_err(err)?;
+        Ok(deleted > 0)
     }
 }

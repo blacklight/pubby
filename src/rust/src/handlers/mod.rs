@@ -11,7 +11,11 @@ pub use discovery::{NodeInfoStats, NodeInfoStatsFn};
 pub use handler::{ActivityPubHandler, HandlerOptions};
 pub use inbox::{
     ActivityDisposition, FollowPolicyFn, InboxOptions, InboxProcessor, OnActivityReceived,
-    OnFollowResponse, OnInteractionReceived,
+    OnFollowResponse, OnInteractionReceived, OnQuoteRejected, OnQuoteRevoked, QuotePolicyDecision,
+    QuotePolicyFn,
 };
 pub use multi::{ActorResolver, MultiActorHandler};
-pub use outbox::{DeliverFn, DeliveryOutcome, OnDeliveryResult, OutboxProcessor};
+pub use outbox::{
+    build_quote_revoke_activity, quote_authorization_id, DeliverFn, DeliveryOutcome,
+    OnDeliveryResult, OutboxProcessor,
+};

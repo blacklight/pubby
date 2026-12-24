@@ -39,6 +39,7 @@ from ...._model import (
     InteractionStatus,
     InteractionType,
 )
+from ....quotes import is_quote_revocation_marker, quote_revocation_marker
 from ..._base import ActivityPubStorage
 
 logger = logging.getLogger(__name__)
@@ -834,8 +835,44 @@ class FileActivityPubStorage(ActivityPubStorage):
         authorization_data: dict,
     ):
         path = self._quote_auth_path(authorization_id)
-        self.write_json(path, authorization_data)
+        # Hold the path lock across the check and the write: a redelivered
+        # approval must not overwrite a revocation tombstone recorded
+        # while the request was in flight.
+        with self._get_lock(str(path)):
+            if is_quote_revocation_marker(self.read_json(path)):
+                return
+            self.write_json(path, authorization_data)
 
     def get_quote_authorization(self, authorization_id: str) -> dict | None:
+        doc = self.read_json(self._quote_auth_path(authorization_id))
+        if is_quote_revocation_marker(doc):
+            return None
+        return doc
+
+    def delete_quote_authorization(self, authorization_id: str) -> bool:
         path = self._quote_auth_path(authorization_id)
-        return self.read_json(path)
+        if not path.exists() or is_quote_revocation_marker(self.read_json(path)):
+            return False
+        path.unlink()
+        return True
+
+    def mark_quote_revoked(self, authorization_id: str) -> bool:
+        path = self._quote_auth_path(authorization_id)
+        existing = self.read_json(path)
+        if existing is None:
+            return False
+        if not is_quote_revocation_marker(existing):
+            self.write_json(path, quote_revocation_marker(authorization_id))
+        return True
+
+    def is_quote_revoked(self, authorization_id: str) -> bool:
+        return is_quote_revocation_marker(
+            self.read_json(self._quote_auth_path(authorization_id))
+        )
+
+    def clear_quote_revoked(self, authorization_id: str) -> bool:
+        path = self._quote_auth_path(authorization_id)
+        if not is_quote_revocation_marker(self.read_json(path)):
+            return False
+        path.unlink()
+        return True

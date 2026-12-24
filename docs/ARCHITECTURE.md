@@ -336,6 +336,7 @@ Public methods:
 | `get_nodeinfo_discovery()` | Build the `.well-known/nodeinfo` document. |
 | `get_nodeinfo_document()` | Build the NodeInfo 2.1 document. |
 | `get_quote_authorization(id)` | Retrieve a stored `QuoteAuthorization`. |
+| `revoke_quote_authorization(id, quoting_actor_id, extra_recipients=None)` | Revoke an issued `QuoteAuthorization`: record the revocation (removing the served document), invalidate its cached document and deliver a `Delete` naming only its ID to the quoting author plus any extra recipients. Calling it again on an already-revoked authorization resends the `Delete`, so a failed delivery can be retried. |
 | `render_interaction(interaction)` | Render a single interaction as HTML. |
 | `render_interactions(interactions)` | Render a list of interactions as HTML. |
 
@@ -372,7 +373,26 @@ Delete       → _handle_delete      (soft-delete interaction; a Delete of the
                                     sender's own actor document also retracts
                                     the (remote, local) follow record)
 Update       → _handle_update      (update stored reply)
-QuoteRequest → _handle_quote_request (FEP-044f: auto-approve quotes)
+QuoteRequest → _handle_quote_request (FEP-044f: decided by the
+                                    ``quote_policy`` callback — approve
+                                    issues a QuoteAuthorization +
+                                    Accept, reject answers
+                                    Reject(QuoteRequest); without a
+                                    callback the ``auto_approve_quotes``
+                                    flag decides; a failing callback
+                                    sends nothing. The authorization ID
+                                    is derived from the (quoting,
+                                    quoted) pair, so repeated requests
+                                    resolve to the same stamp, and a
+                                    request for a revoked quote is
+                                    refused)
+Reject       → _handle_reject      (a Reject of a QuoteRequest this actor
+                                    sent — the embedded request must
+                                    name this actor and carry an
+                                    instrument — fires
+                                    ``on_quote_rejected``; any other
+                                    Reject settles a Follow)
+Delete       (of a QuoteAuthorization) → fires ``on_quote_revoked``
 ```
 
 Before dispatching, `verify_signature()` checks the HTTP Signature header
@@ -408,7 +428,39 @@ inbound spelling (`quote`, `quoteUri`, `quoteUrl`, `_misskey_quote`).
 `_handle_quote_request` builds the issued `QuoteAuthorization` with the
 module-level `build_quote_authorization()` helper from
 `pubby.handlers._outbox` and returns an `Accept` activity sharing the
-`pubby.quotes.FEP_044F_CONTEXT` JSON-LD context.
+`pubby.quotes.FEP_044F_CONTEXT` JSON-LD context. The authorization ID is
+derived with UUIDv5 from the `(quoting, quoted)` pair
+(`quote_authorization_id()`), so a redelivered or repeated request
+resolves to the same stamp instead of minting a second valid
+authorization for the same quote — revoking that one stamp then really
+revokes the quote. When the optional
+`quote_policy` callback (same shape as `follow_policy`, called with
+`(quoted_object_uri, quoting_object_uri, requester_actor_id)`) returns
+`"reject"`, a `Reject(QuoteRequest)` built by
+`build_quote_reject_activity()` is
+delivered instead and no authorization is stored; `"approve"` overrides
+a disabled `auto_approve_quotes`, while `None` (no opinion, or no
+callback) defers to the flag. A callback that raises or returns an
+unknown value sends no answer. A request whose authorization was revoked
+(`storage.is_quote_revoked`) is refused with a `Reject` until the
+application calls `storage.clear_quote_revoked()`.
+
+Before the policy runs, the quoting post (`instrument`) must be
+attributed to the requester (any `attributedTo` form the attribution
+helper accepts — string, dict or list), live on the requester's host and
+quote the requested object. A bare-URI instrument is dereferenced only
+after its host is checked — a foreign instrument could never be
+accepted, so it is never fetched — through the
+signed GET used for actor fetches (`_get_signed_json`), so the same
+outbound URL checks apply. Requests that fail the check are ignored.
+
+Inbound `Reject` and `Delete` of quote state are routed to the
+`on_quote_rejected` and `on_quote_revoked` callbacks. Each fires only
+when the object's authority matches the sender's, so a third party
+cannot cancel another author's quote or revoke its authorization; the
+rejection must additionally name this actor as the request's requester
+and carry a non-empty instrument. The application compares the responder
+with the quoted author it stored.
 
 #### 9.3 `OutboxProcessor`
 
@@ -432,9 +484,21 @@ Responsible for:
    `to`/`cc` to the envelope's audience, and stamps `updated` on it.
    `build_quote_request_activity()` builds a FEP-044f `QuoteRequest`
    (quoting object embedded in `instrument`, addressed to the quoted
-   object's author), and the module-level `build_quote_authorization()`
+   object's author), the module-level `build_quote_authorization()`
    builds the `QuoteAuthorization` document issued when approving a
-   request — also used internally by `InboxProcessor`.
+   request — also used internally by `InboxProcessor` — and the
+   module-level `build_quote_reject_activity()` builds the
+   `Reject(QuoteRequest)` answer issued when the `quote_policy`
+   callback denies a request. `build_quote_revoke_activity()` builds the
+   `Delete` revoking an authorization; its `object` is the authorization
+   ID alone, and `extra_recipients` addresses further actor IDs likely to
+   have accessed the quote post.
+   `deliver_addressed()` delivers an activity to its `to`/`cc` recipients
+   through the same dispatch as `publish()` — the custom `deliver` hook
+   when configured, else the background thread, else the blocking
+   fan-out — without storing it in the outbox. Revocations use it, so a
+   protocol `Delete` never appears in the outbox and reaches the
+   application's delivery queue like every other activity.
 2. **Publishing** — `publish(activity)` stores the activity, collects
    follower inboxes (preferring shared inboxes for deduplication, via the
    module-level `collect_inboxes()` helper), then fans out delivery
@@ -505,7 +569,7 @@ Defines the contract every storage backend must fulfill:
 | **Interactions** | `store_interaction()`, `delete_interaction()`, `delete_interaction_by_object_id()`, `get_interactions()`, `get_interaction_by_object_id()` |
 | **Activities** | `store_activity()`, `get_activities()`, `get_activities_for_actor(actor_id, limit, offset)` |
 | **Actor cache** | `cache_remote_actor()`, `get_cached_actor()` |
-| **Quote authorizations** | `store_quote_authorization()`, `get_quote_authorization()` |
+| **Quote authorizations** | `store_quote_authorization()`, `get_quote_authorization()`, `delete_quote_authorization()`, `mark_quote_revoked()`, `is_quote_revoked()`, `clear_quote_revoked()` |
 
 `delete_interaction_by_object_id()`, `get_followers_of_targets()`, the
 quote-authorization methods, the follow-request methods,
@@ -524,16 +588,39 @@ named for the given targets.  On backends without follow-request
 support, a `MANUAL` policy falls back to the historical auto-accept
 behavior.
 
+Quote revocation state follows the same pattern:
+`delete_quote_authorization()` and `mark_quote_revoked()` raise
+`NotImplementedError` in the base class — a backend that silently forgets a
+revocation would let a revoked quote be approved again — while
+`is_quote_revoked()` and `clear_quote_revoked()` default to `False` (no
+revocation recorded, nothing to forget). The built-in adapters keep a
+tombstone (`pubby.quotes.quote_revocation_marker`) under the authorization's
+own ID: `get_quote_authorization()` serves it as not found, and
+`delete_quote_authorization()` refuses to remove the marker. The SQL adapters
+record the marker and delete the authorization in one transaction, so a
+failed marker write cannot leave the authorization deleted but the
+revocation unrecorded. The file adapters refuse to overwrite the tombstone
+when the same stamp is stored again, and `_handle_quote_request` re-checks
+`is_quote_revoked()` after storing — a redelivered request that races the
+author's revocation is answered with a `Reject` instead of resurrecting the
+quote.
+
 #### 11.2 SQLAlchemy Adapter — `pubby.storage.adapters.db`
 
 - **Mixin models** (`_model.py`): `DbFollower`, `DbInteraction`,
-  `DbActivity`, `DbActorCache`, `DbFollowRequest` — framework-neutral
+  `DbActivity`, `DbActorCache`, `DbFollowRequest`, `DbQuoteRevocation` —
+  framework-neutral
   SQLAlchemy column
   definitions.  Users inherit these into their own declarative Base to
   choose table names.  `DbFollower` includes `target_actor_id` with a
   unique constraint on `(actor_id, target_actor_id)` so the same remote
   actor can follow multiple local actors or objects; `DbFollowRequest`
-  uses the same key for pending requests.
+  uses the same key for pending requests. `DbQuoteRevocation` records
+  quote revocations outside the activities table so the tombstone
+  markers never surface in the outbox collection; pass it as
+  `quote_revocation_model` (or `quote_revocations_table=` to
+  `init_db_storage`, which creates the table as `ap_quote_revocations`
+  by default — pass `None` to disable revocation tracking).
 - **`DbActivityPubStorage`** (`_storage.py`): full `ActivityPubStorage`
   implementation using a `session_factory` callable.  Upsert logic uses
   insert-then-update-on-`IntegrityError`.
@@ -568,7 +655,8 @@ data_dir/
 │   └── _object_ids/{object_id_hash}.json # object_id index
 ├── activities/{hash}.json
 ├── cache/actors/{hash}.json
-└── quote_authorizations/{hash}.json
+└── quote_authorizations/{hash}.json     # stamp, or the revocation
+                                        # tombstone once revoked
 ```
 
 Thread-safe via per-path `RLock`.  Writes use atomic rename
@@ -744,10 +832,12 @@ available to applications:
 | `PUBLIC_QUOTE_POLICY` | The `interactionPolicy` value stamped by `allow_public_quotes` |
 | `QUOTE_FIELD_KEYS` | Recognized quote field spellings, in precedence order |
 | `FEP_044F_CONTEXT` / `FEP_044F_TERMS` | JSON-LD context declaring the `QuoteRequest`/`QuoteAuthorization` and gts interaction terms |
+| `quote_revocation_marker(id)` / `is_quote_revocation_marker(doc)` | The tombstone stored in place of a revoked `QuoteAuthorization`, and its recognizer |
 
 Outgoing-side payload construction lives with the other activity
-builders: `build_quote_request_activity()` and
-`build_quote_authorization()` in `pubby.handlers._outbox`.
+builders: `build_quote_request_activity()`,
+`build_quote_authorization()` and `quote_authorization_id()` (the
+deterministic per-quote stamp ID) in `pubby.handlers._outbox`.
 
 ---
 

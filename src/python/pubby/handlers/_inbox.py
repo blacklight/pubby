@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Callable, Collection, Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, List, Optional, Union
 from urllib.parse import urlparse
 
 import requests
@@ -33,7 +33,7 @@ from .._exceptions import (
     SignatureVerificationError,
 )
 from .. import cache as _cache
-from ..attribution import validate as _validate_attribution
+from ..attribution import _attribution_matches, validate as _validate_attribution
 from ..audience import is_public, mentioned_actors
 from ..crypto import (
     SignatureScheme,
@@ -51,7 +51,11 @@ from ..moderation import extract_domain, is_domain_blocked
 from ..quotes import FEP_044F_CONTEXT, extract_quote_target
 from ..storage import ActivityPubStorage
 from ._client import get_default_user_agent
-from ._outbox import build_quote_authorization
+from ._outbox import (
+    build_quote_authorization,
+    build_quote_reject_activity,
+    quote_authorization_id,
+)
 
 if TYPE_CHECKING:
     from ..cache import DocumentCache
@@ -152,6 +156,37 @@ def _public_key_pem_for(actor: dict, key_id: str) -> str:
     return match.get("publicKeyPem", "") or ""
 
 
+def _object_id(value: Any) -> str:
+    """The ID of an embedded object, or a bare ID string; ``""`` otherwise."""
+    if isinstance(value, dict):
+        value = value.get("id")
+    return value if isinstance(value, str) else ""
+
+
+def _same_host(url: str, other: str) -> bool:
+    host = urlparse(url).netloc.lower()
+    return bool(host) and host == urlparse(other).netloc.lower()
+
+
+def _is_valid_quoting_instrument(
+    instrument: Any, requester: str, quoting_uri: str, quoted_uri: str
+) -> bool:
+    """
+    Whether ``instrument`` is the requester's post quoting ``quoted_uri``:
+    it has the advertised ``quoting_uri`` as its ID, is attributed to the
+    requester (any ``attributedTo`` form the attribution helper accepts —
+    string, dict or list), lives on the requester's host and carries the
+    quote target. A missing ``attributedTo`` is refused.
+    """
+    return (
+        isinstance(instrument, dict)
+        and instrument.get("id") == quoting_uri
+        and _attribution_matches(instrument.get("attributedTo"), requester)
+        and _same_host(quoting_uri, requester)
+        and extract_quote_target(instrument) == quoted_uri
+    )
+
+
 class InboxProcessor:
     """
     Processes incoming ActivityPub activities.
@@ -195,6 +230,31 @@ class InboxProcessor:
         replies ``Reject`` and stores nothing. A callback that raises
         resolves to ``MANUAL`` — a policy failure must not silently
         grant a follow.
+    :param quote_policy: Optional callback deciding how an incoming
+        ``QuoteRequest`` for a local object is handled. Called with
+        ``(quoted_object_uri, quoting_object_uri, requester_actor_id)``
+        and should return ``"approve"`` (the
+        ``QuoteAuthorization``/``Accept`` path is taken), ``"reject"``
+        (a ``Reject`` is delivered to the requester and nothing is
+        stored) or ``None`` (no opinion — the ``auto_approve_quotes``
+        default decides). When the callback is unset the
+        ``auto_approve_quotes`` flag alone decides. A callback that
+        raises or returns an unknown value gets no answer: the request
+        is logged and dropped, so a policy failure never grants a quote.
+    :param on_quote_rejected: Optional callback fired when a remote
+        quoted author rejects a ``QuoteRequest`` this actor sent. Called
+        with ``(quoted_object_uri, quoting_object_uri, responder_actor_id)``.
+        Only fires when the embedded request names this actor as its
+        requester, carries a non-empty instrument, and the responder is
+        on the quoted object's host — the application should still
+        compare the responder with the quoted author it stored.
+    :param on_quote_revoked: Optional callback fired when a remote author
+        revokes a ``QuoteAuthorization`` it issued to this actor, by
+        sending ``Delete`` with the authorization ID. Called with
+        ``(authorization_id, actor_id)``. Only fires when the authorization
+        ID is on the sender's host. The callback receives every such
+        ``Delete``, not only authorizations: the application matches the
+        ID against its own quote records.
     """
 
     def __init__(
@@ -216,6 +276,9 @@ class InboxProcessor:
         follow_policy: Optional[
             Callable[[str, str], Optional[Union[FollowPolicy, str]]]
         ] = None,
+        quote_policy: Optional[Callable[[str, str, str], Optional[str]]] = None,
+        on_quote_rejected: Optional[Callable[[str, str, str], None]] = None,
+        on_quote_revoked: Optional[Callable[[str, str], None]] = None,
         document_cache: Optional["DocumentCache"] = None,
         on_activity=None,
         on_follow_response=None,
@@ -238,6 +301,9 @@ class InboxProcessor:
         self.blocked_instances = blocked_instances
         self.strict_attribution = strict_attribution
         self.follow_policy = follow_policy
+        self.quote_policy = quote_policy
+        self.on_quote_rejected = on_quote_rejected
+        self.on_quote_revoked = on_quote_revoked
         self.on_activity = on_activity
         self.on_follow_response = on_follow_response
         self.allow_private_targets = allow_private_targets
@@ -284,6 +350,54 @@ class InboxProcessor:
             return True
         return self._is_local_target(target_resource) or mentions_actor
 
+    def _get_signed_json(self, url: str) -> Optional[dict]:
+        """
+        Signed GET of a remote ActivityPub document. Returns ``None`` for an
+        unsafe URL; HTTP and network errors propagate to the caller.
+        """
+        base_headers = {"Accept": ACTIVITYPUB_ACCEPT}
+        signer = (
+            sign_request_rfc9421
+            if self.signature_scheme is SignatureScheme.RFC9421
+            else sign_request
+        )
+        key, key_id = signing_identity(
+            self.signature_scheme,
+            self.private_key,  # type: ignore
+            self.key_id,
+            self.ed25519,
+        )
+        signed_headers = signer(
+            private_key=key,
+            key_id=key_id,
+            method="GET",
+            url=url,
+            headers=base_headers,
+        )
+        if not is_safe_outbound_url(url) and not self.allow_private_targets:
+            logger.warning("Refusing unsafe outbound URL: %s", url)
+            return None
+        resp = requests.get(
+            url,
+            headers={
+                **signed_headers,
+                "Accept": ACTIVITYPUB_ACCEPT,
+                "User-Agent": self.user_agent,
+            },
+            timeout=self.http_timeout,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def _fetch_object(self, object_id: str) -> Optional[dict]:
+        """Dereference a remote object by ID; ``None`` when it cannot be fetched."""
+        try:
+            data = self._get_signed_json(object_id)
+        except Exception:
+            logger.warning("Failed to fetch object %s", object_id, exc_info=True)
+            return None
+        return data if isinstance(data, dict) else None
+
     def _fetch_actor(self, actor_id: str) -> Optional[dict]:
         """Fetch a remote actor document, using cache if available."""
         cached = self.storage.get_cached_actor(actor_id)
@@ -291,42 +405,9 @@ class InboxProcessor:
             return cached
 
         try:
-            base_headers = {
-                "Accept": ACTIVITYPUB_ACCEPT,
-            }
-            signer = (
-                sign_request_rfc9421
-                if self.signature_scheme is SignatureScheme.RFC9421
-                else sign_request
-            )
-            key, key_id = signing_identity(
-                self.signature_scheme,
-                self.private_key,  # type: ignore
-                self.key_id,
-                self.ed25519,
-            )
-            signed_headers = signer(
-                private_key=key,
-                key_id=key_id,
-                method="GET",
-                url=actor_id,
-                headers=base_headers,
-            )
-            if not is_safe_outbound_url(actor_id) and not self.allow_private_targets:
-                logger.warning("Refusing unsafe outbound URL: %s", actor_id)
-                return None
-            resp = requests.get(
-                actor_id,
-                headers={
-                    **signed_headers,
-                    "Accept": ACTIVITYPUB_ACCEPT,
-                    "User-Agent": self.user_agent,
-                },
-                timeout=self.http_timeout,
-            )
-            resp.raise_for_status()
-            actor_data = resp.json()
-            self.storage.cache_remote_actor(actor_id, actor_data)
+            actor_data = self._get_signed_json(actor_id)
+            if actor_data is not None:
+                self.storage.cache_remote_actor(actor_id, actor_data)
             return actor_data
         except requests.HTTPError as e:
             # 410 Gone is expected when an actor has been deleted
@@ -618,7 +699,48 @@ class InboxProcessor:
         return self._handle_follow_response(activity, True)
 
     def _handle_reject(self, activity: Activity, raw: dict) -> Optional[dict]:
+        inner = activity.object
+        if (
+            isinstance(inner, dict)
+            and str(inner.get("type", "")).lower() == "quoterequest"
+        ):
+            return self._handle_quote_rejection(activity, inner)
         return self._handle_follow_response(activity, False)
+
+    def _handle_quote_rejection(self, activity: Activity, request: dict) -> None:
+        """
+        Handle a ``Reject`` of a ``QuoteRequest`` this actor sent (FEP-044f).
+
+        The quote must be treated as rejected, so the application is told
+        through ``on_quote_rejected``. The embedded request must name this
+        actor as its requester and carry a non-empty instrument, and only
+        a responder on the quoted object's host may reject, so a third
+        party cannot cancel someone else's quote. The responder is not
+        checked against the quoted author itself — the application should
+        compare it with the author it stored for the request.
+        """
+        requester = request.get("actor")
+        if isinstance(requester, dict):
+            requester = requester.get("id")
+        quoted_uri = _object_id(request.get("object"))
+        quoting_uri = _object_id(request.get("instrument"))
+        if (
+            requester != self.actor_id
+            or not quoted_uri
+            or not quoting_uri
+            or not _same_host(quoted_uri, activity.actor)
+        ):
+            logger.info("Ignoring QuoteRequest Reject from %s", activity.actor)
+            return None
+        logger.info(
+            "Quote of %s by %s rejected by %s", quoted_uri, quoting_uri, activity.actor
+        )
+        if self.on_quote_rejected is not None:
+            try:
+                self.on_quote_rejected(quoted_uri, quoting_uri, activity.actor)
+            except Exception:
+                logger.exception("on_quote_rejected failed")
+        return None
 
     def _handle_follow(self, activity: Activity, raw: dict) -> Optional[dict]:
         """Handle an incoming Follow activity."""
@@ -1137,6 +1259,17 @@ class InboxProcessor:
         else:
             return None
 
+        if (
+            self.on_quote_revoked is not None
+            and target
+            and target != activity.actor
+            and _same_host(target, activity.actor)
+        ):
+            try:
+                self.on_quote_revoked(target, activity.actor)
+            except Exception:
+                logger.exception("on_quote_revoked failed")
+
         if target == activity.actor:
             # The remote actor deleted its own actor document — it can no
             # longer follow this local actor, so drop the follow record.
@@ -1225,34 +1358,32 @@ class InboxProcessor:
     def _handle_quote_request(self, activity: Activity, raw: dict) -> Optional[dict]:
         """Handle an incoming QuoteRequest activity (FEP-044f).
 
-        If ``auto_approve_quotes`` is enabled, builds a
-        ``QuoteAuthorization`` object, stores it so it can be served via
-        HTTP GET, and sends an ``Accept`` activity (with the authorization
-        URL as ``result``) back to the quoting actor's inbox.
+        The quoting post (``instrument``) must be attributed to the
+        requester, live on the requester's host, and quote the requested
+        object; a bare-URI instrument is dereferenced only after its host
+        is checked, so a request is never fetched from a foreign server.
+        A request that fails these checks is ignored. The ``quote_policy``
+        callback then decides: ``"reject"`` answers with a ``Reject``
+        delivered to the requester, ``"approve"`` takes the authorization
+        path below, and ``None`` defers to the ``auto_approve_quotes``
+        flag. A callback failure or unknown value sends no answer.
 
-        Only requests quoting a *local* object are approved: the
+        An approved request builds a ``QuoteAuthorization`` whose ID is
+        derived from the ``(quoting, quoted)`` pair — a repeated request
+        resolves to the same stamp instead of minting a second one —
+        stores it so it can be served via HTTP GET, and sends an
+        ``Accept`` activity (with the authorization URL as ``result``)
+        back to the quoting actor's inbox. A request for a quote whose
+        authorization was revoked is answered with a ``Reject`` until the
+        application clears the revocation.
+
+        Only requests quoting a *local* object can be approved: the
         authorization is attributed to this actor, which is only valid
         when this actor authored the quoted post.
         """
-        if not self.auto_approve_quotes:
-            logger.info(
-                "QuoteRequest from %s ignored (auto_approve disabled)", activity.actor
-            )
-            return None
-
         # Per FEP-044f: object = the quoted post, instrument = the quoting post
-        quoted_object = activity.object
-        quoted_uri = (
-            quoted_object
-            if isinstance(quoted_object, str)
-            else quoted_object.get("id", "") if isinstance(quoted_object, dict) else ""
-        )
-        instrument = raw.get("instrument")
-        quoting_uri = (
-            instrument
-            if isinstance(instrument, str)
-            else instrument.get("id", "") if isinstance(instrument, dict) else ""
-        )
+        quoted_uri = _object_id(activity.object)
+        quoting_uri = _object_id(raw.get("instrument"))
 
         if not quoted_uri or not quoting_uri:
             logger.info("QuoteRequest missing object or instrument — ignoring")
@@ -1263,6 +1394,52 @@ class InboxProcessor:
         # precisely because URL layouts are not assumed).
         if not self._is_local_follow_target(quoted_uri):
             logger.info("QuoteRequest for non-local object %s — ignoring", quoted_uri)
+            return None
+
+        # The authorization vouches that the requester's quoting post
+        # quotes this object, so the quoting post must really be theirs.
+        # Dereferencing happens only after the host check: a foreign
+        # instrument could never be accepted, so it is never fetched.
+        instrument = raw.get("instrument")
+        if isinstance(instrument, str):
+            if not _same_host(instrument, activity.actor):
+                logger.warning(
+                    "QuoteRequest %s from %s: quoting post %s is not on the "
+                    "requester's host; ignoring",
+                    activity.id,
+                    activity.actor,
+                    quoting_uri,
+                )
+                return None
+            instrument = self._fetch_object(instrument)
+        if not _is_valid_quoting_instrument(
+            instrument, activity.actor, quoting_uri, quoted_uri
+        ):
+            logger.warning(
+                "QuoteRequest %s from %s: quoting post %s does not quote %s as "
+                "its author; ignoring",
+                activity.id,
+                activity.actor,
+                quoting_uri,
+                quoted_uri,
+            )
+            return None
+
+        auth_id = quote_authorization_id(self.actor_id, quoting_uri, quoted_uri)
+        if self.storage.is_quote_revoked(auth_id):
+            logger.info(
+                "QuoteRequest %s from %s: quote of %s was revoked; rejecting",
+                activity.id,
+                activity.actor,
+                quoted_uri,
+            )
+            return self._reject_quote_request(activity, raw)
+
+        decision = self._resolve_quote_policy(quoted_uri, quoting_uri, activity.actor)
+        if decision == "reject":
+            return self._reject_quote_request(activity, raw)
+        if decision != "approve":
+            logger.info("QuoteRequest from %s not answered", activity.actor)
             return None
 
         actor_data = self._fetch_actor(activity.actor)
@@ -1281,11 +1458,26 @@ class InboxProcessor:
             self.actor_id,
             interacting_object=quoting_uri,
             interaction_target=quoted_uri,
+            authorization_id=auth_id,
         )
         auth_id = authorization["id"]
 
         # Store so it can be served via HTTP GET
         self.storage.store_quote_authorization(auth_id, authorization)
+
+        # The author may have revoked the quote while this request was in
+        # flight (policy callback, actor fetch): a redelivered request
+        # must not resurrect it. The file adapter refuses to overwrite
+        # the tombstone; SQL backends keep the stamp hidden behind the
+        # marker — either way the re-check catches it.
+        if self.storage.is_quote_revoked(auth_id):
+            logger.info(
+                "QuoteRequest %s: quote of %s was revoked while the request "
+                "was in flight; rejecting",
+                activity.id,
+                quoted_uri,
+            )
+            return self._reject_quote_request(activity, raw)
 
         # Wrap in an Accept and deliver to the quoting actor
         accept_activity = {
@@ -1307,6 +1499,68 @@ class InboxProcessor:
 
         self._deliver_to_inbox(inbox_url, accept_activity)
         return accept_activity
+
+    def _resolve_quote_policy(
+        self, quoted_object_uri: str, quoting_object_uri: str, requester_actor_id: str
+    ) -> str:
+        """
+        Evaluate the configured ``quote_policy`` callback.
+
+        Returns ``"approve"``, ``"reject"``, or ``"drop"`` (no answer).
+        A callback returning ``None``, or no callback at all, defers to
+        ``auto_approve_quotes``. A callback that raises or returns an
+        unknown value is dropped, so a policy failure never grants a quote.
+        """
+        default = "approve" if self.auto_approve_quotes else "drop"
+        if self.quote_policy is None:
+            return default
+        try:
+            decision = self.quote_policy(
+                quoted_object_uri, quoting_object_uri, requester_actor_id
+            )
+        except Exception:
+            logger.warning(
+                "quote_policy callback failed for %s quoting %s; no answer sent",
+                requester_actor_id,
+                quoted_object_uri,
+                exc_info=True,
+            )
+            return "drop"
+        if decision is None:
+            return default
+        if decision in ("approve", "reject"):
+            return decision
+        logger.warning(
+            "quote_policy returned unknown value %r; no answer sent", decision
+        )
+        return "drop"
+
+    def _reject_quote_request(self, activity: Activity, raw: dict) -> Optional[dict]:
+        """Build and deliver a ``Reject`` answering a QuoteRequest."""
+        actor_data = self._fetch_actor(activity.actor)
+        if not actor_data:
+            logger.warning(
+                "Cannot fetch actor to reject QuoteRequest: %s", activity.actor
+            )
+            return None
+
+        actor = Actor.build(actor_data)
+        inbox_url = actor.inbox
+        if not inbox_url:
+            logger.warning("Cannot send Reject: no inbox for %s", activity.actor)
+            return None
+
+        reject_activity = build_quote_reject_activity(self.actor_id, raw)
+
+        logger.info(
+            "Rejecting QuoteRequest %s from %s → %s",
+            activity.id,
+            activity.actor,
+            inbox_url,
+        )
+
+        self._deliver_to_inbox(inbox_url, reject_activity)
+        return reject_activity
 
     def _deliver_to_inbox(self, inbox_url: str, activity: dict) -> bool:
         """Deliver an activity to a remote inbox."""

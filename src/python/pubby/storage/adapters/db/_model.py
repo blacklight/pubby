@@ -269,3 +269,30 @@ class DbInteractionMention:
     @classmethod
     def columns(cls) -> set[str]:
         return {c.name for c in cls.__table__.columns}  # type: ignore
+
+
+class DbQuoteRevocation:
+    """
+    SQLAlchemy base model for recorded quote-authorization revocations.
+
+    Revocations live outside the activities table so the tombstone markers
+    never surface in the outbox collection. Inherit this in a mapped model
+    with a ``__tablename__`` and pass it to :class:`DbActivityPubStorage`
+    as ``quote_revocation_model``.
+
+    ``authorization_id`` is the primary key — the same shape as the Rust
+    ``quote_revocations`` table — so a host-managed schema only needs the
+    three documented columns.
+    """
+
+    authorization_id = sa.Column(sa.String, primary_key=True)
+    authorization_data = sa.Column(sa.JSON, nullable=False)
+    created_at = sa.Column(sa.DateTime, nullable=False)
+
+    def __init__(self, *_, **kwargs):
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+    @classmethod
+    def columns(cls) -> set[str]:
+        return {c.name for c in cls.__table__.columns}  # type: ignore

@@ -205,4 +205,39 @@ pub trait ActivityPubStorage: Send + Sync {
     fn get_quote_authorization(&self, _authorization_id: &str) -> Result<Option<Value>> {
         Ok(None)
     }
+
+    /// Delete a stored QuoteAuthorization so it is no longer served.
+    /// Returns `true` if a document was deleted. Required to revoke a
+    /// quote (FEP-044f); the default refuses rather than keeping the
+    /// authorization valid.
+    fn delete_quote_authorization(&self, _authorization_id: &str) -> Result<bool> {
+        Err(ActivityPubError::Unsupported(
+            "delete_quote_authorization".to_string(),
+        ))
+    }
+
+    /// Record that the authorization under `authorization_id` was revoked,
+    /// removing the served document. Revocation must outlive the deleted
+    /// stamp: adapters keep a
+    /// [`crate::quotes::quote_revocation_marker`] under the authorization's
+    /// own ID so a repeated `QuoteRequest` for the same quoting post is
+    /// refused instead of approved again. The default refuses rather than
+    /// forgetting the revocation.
+    fn mark_quote_revoked(&self, _authorization_id: &str) -> Result<bool> {
+        Err(ActivityPubError::Unsupported(
+            "mark_quote_revoked".to_string(),
+        ))
+    }
+
+    /// Whether the authorization under `authorization_id` was revoked.
+    /// Backends that do not track revocations return `false`.
+    fn is_quote_revoked(&self, _authorization_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Forget a recorded revocation, allowing the quote to be approved
+    /// again. Returns `true` if a revocation was removed.
+    fn clear_quote_revoked(&self, _authorization_id: &str) -> Result<bool> {
+        Ok(false)
+    }
 }

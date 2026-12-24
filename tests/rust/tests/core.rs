@@ -12,6 +12,7 @@ use pubby_sdk::handlers::HandlerOptions;
 use pubby_sdk::server::{dispatch, DispatchOptions, DispatchRequest};
 use pubby_sdk::storage::file::FileActivityPubStorage;
 use pubby_sdk::*;
+use rusqlite::params;
 use serde_json::{json, Value};
 
 fn make_config() -> ActorConfig {
@@ -647,7 +648,12 @@ fn test_inbox_quote_request_local_object_approved() {
         "type": "QuoteRequest",
         "actor": "https://r.invalid/u/1",
         "object": "https://blog.example.com/post/1",
-        "instrument": "https://r.invalid/u/1/status/1",
+        "instrument": {
+            "id": "https://r.invalid/u/1/status/1",
+            "type": "Note",
+            "attributedTo": "https://r.invalid/u/1",
+            "quote": "https://blog.example.com/post/1",
+        },
     });
     let out = handler
         .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
@@ -693,6 +699,552 @@ fn test_inbox_quote_request_remote_object_ignored() {
         .get_quote_authorization("https://blog.example.com/ap/actor/quote_authorizations/x")
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn test_quote_authorization_revocation_stops_serving_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handler, storage) = quote_request_handler(&dir);
+    seed_quoting_actor(&storage);
+    let quote = json!({
+        "id": "https://r.invalid/u/1/quote/3",
+        "type": "QuoteRequest",
+        "actor": "https://r.invalid/u/1",
+        "object": "https://blog.example.com/post/1",
+        "instrument": {
+            "id": "https://r.invalid/u/1/status/3",
+            "type": "Note",
+            "attributedTo": "https://r.invalid/u/1",
+            "quote": "https://blog.example.com/post/1",
+        },
+    });
+    let accept = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("approved");
+    let auth_id = accept["result"].as_str().unwrap().to_string();
+    assert!(handler.get_quote_authorization(&auth_id).unwrap().is_some());
+
+    assert!(handler
+        .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
+        .unwrap());
+
+    assert!(handler.get_quote_authorization(&auth_id).unwrap().is_none());
+    // The retry path (a second call on the revoked stamp resends the
+    // Delete) is covered by the custom-delivery-hook test below.
+}
+
+#[test]
+fn test_quote_authorization_delete_round_trips_on_both_backends() {
+    let file_dir = tempfile::tempdir().unwrap();
+    let file = FileActivityPubStorage::new(file_dir.path(), true).unwrap();
+    let sqlite = pubby_sdk::storage::db::SqliteActivityPubStorage::new(":memory:").unwrap();
+    let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/1";
+    let backends: [&dyn pubby_sdk::storage::ActivityPubStorage; 2] = [&file, &sqlite];
+    for storage in backends {
+        storage
+            .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+            .unwrap();
+        assert!(storage.delete_quote_authorization(auth_id).unwrap());
+        assert!(storage.get_quote_authorization(auth_id).unwrap().is_none());
+        assert!(!storage.delete_quote_authorization(auth_id).unwrap());
+    }
+}
+
+fn quote_request_for(quote_id: &str, status_id: &str) -> Value {
+    json!({
+        "id": format!("https://r.invalid/u/1/quote/{quote_id}"),
+        "type": "QuoteRequest",
+        "actor": "https://r.invalid/u/1",
+        "object": "https://blog.example.com/post/1",
+        "instrument": {
+            "id": format!("https://r.invalid/u/1/status/{status_id}"),
+            "type": "Note",
+            "attributedTo": "https://r.invalid/u/1",
+            "quote": "https://blog.example.com/post/1",
+        },
+    })
+}
+
+#[test]
+fn test_quote_request_is_idempotent_and_revocation_sticks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handler, storage) = quote_request_handler(&dir);
+    seed_quoting_actor(&storage);
+    let quote = quote_request_for("a", "a");
+
+    let first = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("first request approved");
+    let second = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("redelivered request approved");
+    let auth_id = first["result"].as_str().unwrap().to_string();
+    assert_eq!(
+        first["result"], second["result"],
+        "a repeated request must resolve to the same stamp"
+    );
+    assert!(storage
+        .get_quote_authorization(&auth_id)
+        .unwrap()
+        .is_some());
+
+    assert!(handler
+        .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
+        .unwrap());
+
+    // The same request after the revocation is refused, not re-approved.
+    let again = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("a refused request is answered");
+    assert_eq!(again["type"], "Reject");
+    assert!(handler.get_quote_authorization(&auth_id).unwrap().is_none());
+
+    // Clearing the revocation lets the author accept the quote again.
+    assert!(storage.clear_quote_revoked(&auth_id).unwrap());
+    let cleared = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("re-approved after the revocation was cleared");
+    assert_eq!(cleared["type"], "Accept");
+    assert_eq!(cleared["result"], json!(auth_id));
+}
+
+#[test]
+fn test_redelivery_racing_a_revocation_is_rejected() {
+    // A QuoteRequest that races the author's revocation must not
+    // resurrect the quote (review-05 W3): the approval path re-checks
+    // the revocation after storing.
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+    seed_quoting_actor(&storage);
+    let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+    let handler_slot: Arc<std::sync::Mutex<Option<Arc<ActivityPubHandler>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let slot = handler_slot.clone();
+    let opts = HandlerOptions {
+        async_delivery: false,
+        // No network in tests: the mid-callback revocation's Delete goes
+        // to this no-op hook instead of a blocking fan-out.
+        deliver: Some(Arc::new(|_inbox_url: &str, _activity: &Value| {})),
+        // The handler is filled into the slot after construction; the
+        // callback runs during process, so it is always set by then.
+        quote_policy: Some(Arc::new(
+            move |quoted: &str, quoting: &str, _requester: &str| {
+                if let Some(handler) = slot.lock().unwrap().as_ref() {
+                    let auth_id = quote_authorization_id(&handler.actor_id, quoting, quoted);
+                    let _ = handler.revoke_quote_authorization(
+                        &auth_id,
+                        "https://r.invalid/u/1",
+                        None,
+                    );
+                }
+                Some(pubby_sdk::handlers::QuotePolicyDecision::Approve)
+            },
+        )),
+        ..HandlerOptions::default()
+    };
+    let handler = Arc::new(
+        ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap(),
+    );
+    *handler_slot.lock().unwrap() = Some(handler.clone());
+
+    let quote = quote_request_for("c", "c");
+    let accept = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("first request approved");
+    let auth_id = accept["result"].as_str().unwrap().to_string();
+
+    // The second delivery revokes from inside the policy callback and
+    // then approves — the re-check must answer Reject instead.
+    let racing = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("racing request is answered");
+    assert_eq!(racing["type"], "Reject");
+    assert!(handler.get_quote_authorization(&auth_id).unwrap().is_none());
+    assert!(storage.is_quote_revoked(&auth_id).unwrap());
+}
+
+#[test]
+fn test_concurrent_store_and_revocation_never_resurrects() {
+    // The file adapter's tombstone guard must be atomic: a store that
+    // races a revocation must not overwrite the marker the revocation
+    // wrote (review-06 W1). `store_quote_authorization` holds the path
+    // lock across its check and its write, so whichever operation runs
+    // last leaves the tombstone in place.
+    for _ in 0..64 {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+        let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/race";
+        storage
+            .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+            .unwrap();
+
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let store_storage = storage.clone();
+        let store_barrier = barrier.clone();
+        let store_auth = auth_id.to_string();
+        let store = std::thread::spawn(move || {
+            store_barrier.wait();
+            store_storage
+                .store_quote_authorization(&store_auth, &json!({"id": store_auth}))
+                .unwrap();
+        });
+        let mark_barrier = barrier.clone();
+        let mark_storage = storage.clone();
+        let mark = std::thread::spawn(move || {
+            mark_barrier.wait();
+            mark_storage.mark_quote_revoked(auth_id).unwrap()
+        });
+
+        store.join().unwrap();
+        assert!(mark.join().unwrap());
+        assert!(
+            storage.is_quote_revoked(auth_id).unwrap(),
+            "a store racing a revocation must not overwrite the tombstone"
+        );
+    }
+}
+
+#[test]
+fn test_storing_does_not_resurrect_a_revoked_authorization() {
+    // A redelivered approval must not overwrite the tombstone
+    // (review-05 W3): the file adapter refuses the write, SQL keeps the
+    // stamp hidden behind the marker.
+    let file_dir = tempfile::tempdir().unwrap();
+    let file = FileActivityPubStorage::new(file_dir.path(), true).unwrap();
+    let sqlite = pubby_sdk::storage::db::SqliteActivityPubStorage::new(":memory:").unwrap();
+    let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/1";
+    let backends: [&dyn pubby_sdk::storage::ActivityPubStorage; 2] = [&file, &sqlite];
+    for storage in backends {
+        storage
+            .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+            .unwrap();
+        assert!(storage.mark_quote_revoked(auth_id).unwrap());
+
+        storage
+            .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+            .unwrap();
+
+        assert!(storage.is_quote_revoked(auth_id).unwrap());
+        assert!(storage.get_quote_authorization(auth_id).unwrap().is_none());
+    }
+}
+
+#[test]
+fn test_quote_revocation_goes_through_the_custom_delivery_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+    seed_quoting_actor(&storage);
+    let delivered: Arc<std::sync::Mutex<Vec<Value>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = delivered.clone();
+    let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+    let opts = HandlerOptions {
+        async_delivery: false,
+        deliver: Some(Arc::new(move |inbox_url: &str, activity: &Value| {
+            sink.lock().unwrap().push(json!({
+                "inbox": inbox_url,
+                "type": activity["type"],
+                "object": activity["object"],
+                "to": activity["to"],
+            }));
+        })),
+        ..HandlerOptions::default()
+    };
+    let handler = Arc::new(
+        ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap(),
+    );
+
+    let quote = quote_request_for("b", "b");
+    let accept = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("approved");
+    let auth_id = accept["result"].as_str().unwrap().to_string();
+    delivered.lock().unwrap().clear();
+
+    assert!(handler
+        .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
+        .unwrap());
+
+    let deliveries = delivered.lock().unwrap();
+    assert_eq!(
+        deliveries.len(),
+        1,
+        "the revocation must use the custom delivery hook, not a built-in POST"
+    );
+    assert_eq!(deliveries[0]["type"], "Delete");
+    assert_eq!(deliveries[0]["object"], json!(auth_id));
+    assert_eq!(deliveries[0]["to"], json!(["https://r.invalid/u/1"]));
+    drop(deliveries);
+
+    // A failed delivery can be retried: the second call sends it again.
+    assert!(handler
+        .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
+        .unwrap());
+    let deliveries = delivered.lock().unwrap();
+    assert_eq!(deliveries.len(), 2, "the retry resends the Delete");
+    assert_eq!(deliveries[1]["object"], json!(auth_id));
+}
+
+#[test]
+fn test_quote_revocation_addresses_the_extra_recipients() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+    seed_quoting_actor(&storage);
+    storage
+        .cache_remote_actor(
+            "https://other.example/ap/actor",
+            &json!({
+                "id": "https://other.example/ap/actor",
+                "inbox": "https://other.example/ap/inbox",
+            }),
+            None,
+        )
+        .unwrap();
+    let delivered: Arc<std::sync::Mutex<Vec<Value>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = delivered.clone();
+    let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+    let opts = HandlerOptions {
+        async_delivery: false,
+        deliver: Some(Arc::new(move |_inbox: &str, activity: &Value| {
+            sink.lock().unwrap().push(json!(activity));
+        })),
+        ..HandlerOptions::default()
+    };
+    let handler =
+        Arc::new(ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap());
+
+    let quote = quote_request_for("c", "c");
+    let accept = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("approved");
+    let auth_id = accept["result"].as_str().unwrap().to_string();
+    delivered.lock().unwrap().clear();
+
+    handler
+        .revoke_quote_authorization(
+            &auth_id,
+            "https://r.invalid/u/1",
+            Some(&["https://other.example/ap/actor".to_string()]),
+        )
+        .unwrap();
+
+    let deliveries = delivered.lock().unwrap();
+    assert_eq!(deliveries.len(), 2, "hook called once per addressed inbox");
+    let delete = deliveries
+        .iter()
+        .find(|d| d["type"] == "Delete")
+        .expect("the revocation Delete");
+    assert_eq!(
+        delete["to"],
+        json!(["https://r.invalid/u/1", "https://other.example/ap/actor"])
+    );
+}
+
+#[test]
+fn test_quote_revocation_refuses_a_foreign_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handler, storage) = quote_request_handler(&dir);
+    let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/foreign";
+    storage
+        .store_quote_authorization(
+            auth_id,
+            &json!({
+                "id": auth_id,
+                "type": "QuoteAuthorization",
+                "attributedTo": "https://elsewhere.example/ap/actor",
+            }),
+        )
+        .unwrap();
+
+    let result = handler.revoke_quote_authorization(auth_id, "https://r.invalid/u/1", None);
+    assert!(result.is_err(), "another actor's stamp must not be revoked");
+    assert!(storage.get_quote_authorization(auth_id).unwrap().is_some());
+}
+
+#[test]
+fn test_quote_revocation_drops_the_cached_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(FileActivityPubStorage::new(dir.path(), true).unwrap());
+    seed_quoting_actor(&storage);
+    let cache = Arc::new(pubby_sdk::cache::DocumentCache::new(None, 1024, 3600.0, 300.0, 2.0, None));
+    let (priv_key, _) = generate_rsa_keypair(2048).unwrap();
+    let opts = HandlerOptions {
+        async_delivery: false,
+        document_cache: Some(cache.clone()),
+        ..HandlerOptions::default()
+    };
+    let handler =
+        Arc::new(ActivityPubHandler::new(storage.clone(), make_config(), priv_key, opts).unwrap());
+
+    let quote = quote_request_for("d", "d");
+    let accept = handler
+        .process_inbox_activity(&quote, "POST", "/ap/inbox", None, None, true)
+        .unwrap()
+        .expect("approved");
+    let auth_id = accept["result"].as_str().unwrap().to_string();
+
+    let key = pubby_sdk::cache::quote_authorization_key(&auth_id);
+    let cached = cache
+        .get_or_render::<Value, _>(key.clone(), || Ok(Some(json!({"id": auth_id}))), None, None)
+        .unwrap();
+    assert!(cached.is_some(), "the document is cached after a read");
+
+    handler
+        .revoke_quote_authorization(&auth_id, "https://r.invalid/u/1", None)
+        .unwrap();
+
+    let fetched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = fetched.clone();
+    let after = cache
+        .get_or_render::<Value, _>(key, move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(None)
+        }, None, None)
+        .unwrap();
+    assert!(after.is_none());
+    assert!(
+        fetched.load(std::sync::atomic::Ordering::SeqCst),
+        "the cached stamp must be dropped on revocation"
+    );
+}
+
+#[test]
+fn test_quote_revocation_delete_covers_the_legacy_table() {
+    let db_path = tempfile::NamedTempFile::new().unwrap().path().to_path_buf();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE quote_authorizations (
+                authorization_id TEXT PRIMARY KEY,
+                authorization_data TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO quote_authorizations (authorization_id, authorization_data, created_at)
+             VALUES ('https://blog.example.com/ap/actor/quote_authorizations/legacy', '{}', 'now')",
+            [],
+        )
+        .unwrap();
+    }
+    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
+        db_path.to_str().unwrap(),
+    )
+    .unwrap();
+    let legacy_id = "https://blog.example.com/ap/actor/quote_authorizations/legacy";
+    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_some());
+    assert!(storage.delete_quote_authorization(legacy_id).unwrap());
+    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_none());
+}
+
+#[test]
+fn test_quote_revocation_covers_a_legacy_only_stamp() {
+    // A stamp living only in the legacy table is served by
+    // `get_quote_authorization`, so it must be revocable too
+    // (review-05 W2): before the fix, `mark_quote_revoked` returned
+    // `Ok(false)` and left the stamp served.
+    let db_path = tempfile::NamedTempFile::new().unwrap().path().to_path_buf();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE quote_authorizations (
+                authorization_id TEXT PRIMARY KEY,
+                authorization_data TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO quote_authorizations (authorization_id, authorization_data, created_at)
+             VALUES ('https://blog.example.com/ap/actor/quote_authorizations/legacy', '{}', 'now')",
+            [],
+        )
+        .unwrap();
+    }
+    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
+        db_path.to_str().unwrap(),
+    )
+    .unwrap();
+    let legacy_id = "https://blog.example.com/ap/actor/quote_authorizations/legacy";
+    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_some());
+
+    assert!(storage.mark_quote_revoked(legacy_id).unwrap());
+    assert!(storage.is_quote_revoked(legacy_id).unwrap());
+    assert!(storage.get_quote_authorization(legacy_id).unwrap().is_none());
+}
+
+#[test]
+fn test_quote_revocation_round_trips_on_both_backends() {
+    let file_dir = tempfile::tempdir().unwrap();
+    let file = FileActivityPubStorage::new(file_dir.path(), true).unwrap();
+    let sqlite = pubby_sdk::storage::db::SqliteActivityPubStorage::new(":memory:").unwrap();
+    let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/1";
+    let backends: [&dyn pubby_sdk::storage::ActivityPubStorage; 2] = [&file, &sqlite];
+    for storage in backends {
+        assert!(!storage.mark_quote_revoked(auth_id).unwrap());
+        storage
+            .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+            .unwrap();
+        assert!(storage.mark_quote_revoked(auth_id).unwrap());
+        assert!(storage.is_quote_revoked(auth_id).unwrap());
+        assert!(
+            storage.get_quote_authorization(auth_id).unwrap().is_none(),
+            "a revoked stamp is served as not found"
+        );
+        // Idempotent: marking an already-revoked stamp stays revoked.
+        assert!(storage.mark_quote_revoked(auth_id).unwrap());
+        assert!(storage.clear_quote_revoked(auth_id).unwrap());
+        assert!(!storage.is_quote_revoked(auth_id).unwrap());
+        assert!(!storage.clear_quote_revoked(auth_id).unwrap());
+    }
+}
+
+#[test]
+fn test_quote_revocation_marker_write_is_atomic_with_the_delete() {
+    // A failed marker write must not leave the authorization deleted but
+    // the revocation unrecorded (review-04 W6). Only the marker insert
+    // fails — via a trigger — so the delete is staged in the same
+    // transaction and must roll back with it (review-05 W4).
+    let db_path = tempfile::NamedTempFile::new().unwrap().path().to_path_buf();
+    let storage = pubby_sdk::storage::db::SqliteActivityPubStorage::new(
+        db_path.to_str().unwrap(),
+    )
+    .unwrap();
+    let auth_id = "https://blog.example.com/ap/actor/quote_authorizations/1";
+    storage
+        .store_quote_authorization(auth_id, &json!({"id": auth_id}))
+        .unwrap();
+
+    // Fail only the marker insert, not the surrounding statements.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute(
+            "CREATE TRIGGER fail_marker_insert BEFORE INSERT ON quote_revocations
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            [],
+        )
+        .unwrap();
+
+    assert!(storage.mark_quote_revoked(auth_id).is_err());
+
+    assert!(
+        storage.get_quote_authorization(auth_id).unwrap().is_some(),
+        "the delete must roll back with the failed marker write"
+    );
+    assert!(!storage.is_quote_revoked(auth_id).unwrap());
 }
 
 #[test]

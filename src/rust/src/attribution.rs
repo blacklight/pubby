@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::error::{ActivityPubError, Result};
 use crate::moderation::extract_domain;
 
-fn attribution_matches(attributed_to: &Value, actor: &str) -> bool {
+pub(crate) fn attribution_matches(attributed_to: &Value, actor: &str) -> bool {
     match attributed_to {
         Value::String(s) => s == actor,
         Value::Object(m) => m.get("id").and_then(|v| v.as_str()) == Some(actor),

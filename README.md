@@ -60,6 +60,7 @@
     - [`Follower`](#follower)
     - [Quote policies (Mastodon)](#quote-policies-mastodon)
     - [QuoteAuthorization (FEP-044f)](#quoteauthorization-fep-044f)
+    - [Revoking a quote (FEP-044f)](#revoking-a-quote-fep-044f)
     - [`Mention`](#mention)
   - [WebFinger Client](#webfinger-client)
     - [`resolve_actor_url(username, domain, *, timeout=10) -> str`](#resolve_actor_urlusername-domain--timeout10---str)
@@ -848,6 +849,9 @@ activity that was delivered.
 | `max_retries` | `int` | `3` | Delivery retry attempts |
 | `max_delivery_workers` | `int` | `10` | Concurrent delivery threads |
 | `auto_approve_quotes` | `bool` | `True` | Auto-send `QuoteAuthorization` for incoming quotes |
+| `quote_policy` | `Callable` | `None` | `(quoted_object_uri, quoting_object_uri, requester_actor_id) -> "approve" \| "reject" \| None`; overrides `auto_approve_quotes`, `None` defers to it, a raising or unknown value sends no answer |
+| `on_quote_rejected` | `Callable` | `None` | `(quoted_object_uri, quoting_object_uri, responder_actor_id)` when a remote author rejects a quote request this actor sent |
+| `on_quote_revoked` | `Callable` | `None` | `(authorization_id, actor_id)` when a remote author revokes a `QuoteAuthorization` it issued |
 | `store_local_only` | `bool` | `False` | Only store interactions targeting local URLs or mentioning the actor |
 | `local_base_urls` | `list[str]` | `None` | Base URLs considered "local" (defaults to actor's base URL) |
 | `software_name` | `str` | `"pubby"` | NodeInfo software name |
@@ -1467,6 +1471,34 @@ allow_public_quotes(note_document)   # sets note_document["interactionPolicy"]
 If you include a non-empty `manualApproval`, Mastodon will create a
 pending quote request instead of immediately allowing it.
 
+`pubby.interaction_policy` builds the `canQuote` sub-policy for any of
+the five policy levels of the vocabulary — `anyone`, `followers`,
+`local`, `mentioned`, `nobody` (`pubby.QUOTE_POLICIES` lists them):
+
+```python
+from pubby import interaction_policy
+
+obj["interactionPolicy"] = interaction_policy(
+    "followers",
+    author_id="https://example.com/ap/actor",
+    followers_uri="https://example.com/ap/actor/followers",
+)
+```
+
+Wire mapping: `anyone` advertises `automaticApproval: [Public]`;
+`followers` advertises the author's followers collection (falling back
+to the author id when the collection URI is unknown); `nobody` and
+`local` advertise `automaticApproval: [author_id]` (empty arrays are
+lost by JSON-LD canonicalization); `mentioned` advertises
+`automaticApproval: [author_id, *mentioned_ids]`, so pass the mentioned
+actor IDs as `mentioned_ids=` — the list is advertised, not hidden.
+`local` and `mentioned` are extensions beyond Mastodon's vocabulary.
+Mastodon sends a `QuoteRequest` for every remote quote, so the receiving
+application decides them: same-domain restriction for `local`, and the
+mentioned list for `mentioned`, are enforced in the `quote_policy`
+callback. Neither policy advertises `Public`. The policy is advisory per
+FEP-044f — it MUST NOT be used to verify whether a quote post is valid.
+
 #### QuoteAuthorization (FEP-044f)
 
 Advertising `interactionPolicy.canQuote` is **advisory only**. Mastodon
@@ -1506,6 +1538,110 @@ This behaviour is controlled by the `auto_approve_quotes` parameter
 handler = ActivityPubHandler(
     ...,
     auto_approve_quotes=False,
+)
+```
+
+Before any policy is consulted, the quoting post (`instrument`) must be
+attributed to the requester, live on the requester's host, and quote the
+requested object. A bare-URI instrument is dereferenced only after its
+host is checked, so a request is never fetched from a foreign server; a
+request that fails these checks is ignored.
+
+For per-object consent, pass a `quote_policy` callback instead. It is
+called with `(quoted_object_uri, quoting_object_uri, requester_actor_id)`
+and returns `"approve"`, `"reject"`, or `None` (no opinion — the
+`auto_approve_quotes` default then decides). A `"reject"` decision
+answers the request with a `Reject(QuoteRequest)` instead of an
+`Accept`, and stores nothing. A callback that raises, or returns any
+other value, sends no answer: a policy failure never grants a quote.
+
+```python
+handler = ActivityPubHandler(
+    ...,
+    quote_policy=lambda quoted_uri, quoting_uri, requester: "reject",
+)
+```
+
+Pubby delivers the `Reject` itself; the application does not publish it.
+`build_quote_reject_activity` builds the same activity for applications
+that send it through their own transport.
+
+Approved requests are idempotent: the `QuoteAuthorization` ID is derived
+from the `(quoting, quoted)` pair (`pubby.quote_authorization_id`), so a
+redelivered or repeated request resolves to the same stamp instead of
+minting a second valid authorization for the same quote.
+
+#### Revoking a quote (FEP-044f)
+
+`revoke_quote_authorization(authorization_id, quoting_actor_id,
+extra_recipients=None)` revokes an authorization this actor issued. It
+removes the stored `QuoteAuthorization` so it is no longer served,
+records the revocation so a repeated request for the same quoting post
+is refused instead of approved again, invalidates its cached document,
+and delivers a `Delete` whose `object` is the authorization ID alone to
+the quoting post's author. It returns `True` when an authorization was
+revoked — or was already revoked, in which case the `Delete` is sent
+again, so a failed delivery can be retried by calling it once more —
+and `False` when nothing is stored or revoked under that ID. Updating
+the quoting post is the application's job. A re-delivered `QuoteRequest`
+that races the revocation is answered with a `Reject` — the file storage
+refuses to overwrite the tombstone, and every approval path re-checks
+the revocation before sending the `Accept`.
+
+```python
+handler.revoke_quote_authorization(auth_id, quoting_actor_id)
+```
+
+The FEP says the `Delete` SHOULD also reach anyone likely to have
+accessed the quote post; pass those actor IDs as `extra_recipients=`
+(collection URLs are not expanded). The `Delete` goes through the same
+delivery path as published activities — the custom `deliver` hook when
+configured, else the background thread, else the blocking fan-out — so
+an application with a delivery queue records and retries it like any
+other activity.
+
+Revocation needs a storage backend that implements
+`mark_quote_revoked`; the file and SQL adapters do, keeping a tombstone
+under the authorization's own ID (`pubby.quote_revocation_marker`). On
+SQL backends the tombstones live in an `ap_quote_revocations` table that
+`init_db_storage` creates by default (pass `quote_revocations_table=` to
+rename it, or `quote_revocations_table=None` to disable revocation
+tracking — serving stamps keeps working, revocation then raises
+`NotImplementedError`). If you pass `create_tables=False` and manage
+your own migrations, create that table before serving or revoking
+quotes, or pass `quote_revocations_table=None`.
+`storage.clear_quote_revoked(auth_id)` lets the author accept the same
+quote again. Other backends raise `NotImplementedError` rather than
+forget a revocation and let the quote be re-approved silently.
+
+> **Upgrading.** Stamps issued by earlier versions have random IDs; the
+> deterministic `quote_authorization_id` applies to approvals made after
+> upgrading. A `QuoteRequest` redelivered after the upgrade therefore
+> creates a second stamp for a pre-upgrade quote, and revoking the stamp
+> the application happens to hold leaves the other one valid. Applications
+> that revoke quotes should revoke every stored stamp for the quote (for
+> example by listing them from their own quote records), not just one
+> known ID.
+
+The application learns about remote quote state through two callbacks,
+which it can use to update its own records:
+
+- `on_quote_rejected(quoted_object_uri, quoting_object_uri, responder_actor_id)`
+  fires when a remote quoted author rejects a `QuoteRequest` this actor
+  sent. It only fires when the embedded request names this actor and
+  carries a non-empty instrument, and the responder is on the quoted
+  object's host — compare the responder with the quoted author you
+  stored for the request.
+- `on_quote_revoked(authorization_id, actor_id)` fires when a remote
+  author sends a `Delete` naming an authorization ID on its own host.
+  The callback receives every such `Delete`, so the application matches
+  the ID against its records.
+
+```python
+handler = ActivityPubHandler(
+    ...,
+    on_quote_rejected=lambda quoted, quoting, responder: ...,
+    on_quote_revoked=lambda auth_id, actor: ...,
 )
 ```
 
@@ -1923,6 +2059,12 @@ storage = DbActivityPubStorage(
     session_factory=session_factory,
 )
 ```
+
+Quote revocation (FEP-044f) needs the `DbQuoteRevocation` model the same
+way — pass it as `quote_revocation_model=Revocation` — or use
+`init_db_storage`, which creates the revocation table
+(`ap_quote_revocations`) by default. Without it, revocation raises
+`NotImplementedError` while serving stamps keeps working.
 
 ### Migrations
 

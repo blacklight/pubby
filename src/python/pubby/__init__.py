@@ -64,11 +64,14 @@ from .handlers._outbox import (
     build_dislike_activity,
     build_like_activity,
     build_quote_authorization,
+    build_quote_reject_activity,
     build_quote_request_activity,
+    build_quote_revoke_activity,
     build_undo_activity,
     build_update_activity,
     collect_inboxes,
     deliver_activity,
+    quote_authorization_id,
 )
 from .follows import (
     accept_follow_request,
@@ -78,8 +81,12 @@ from .follows import (
 from .moderation import extract_domain, is_domain_blocked, normalize_domain
 from .quotes import (
     PUBLIC_QUOTE_POLICY,
+    QUOTE_POLICIES,
     allow_public_quotes,
     extract_quote_target,
+    interaction_policy,
+    is_quote_revocation_marker,
+    quote_revocation_marker,
     set_quote_target,
 )
 from .storage import ActivityPubStorage
@@ -110,7 +117,9 @@ __all__ = [
     "build_dislike_activity",
     "build_like_activity",
     "build_quote_authorization",
+    "build_quote_reject_activity",
     "build_quote_request_activity",
+    "build_quote_revoke_activity",
     "build_undo_activity",
     "build_update_activity",
     "cache_headers",
@@ -127,6 +136,8 @@ __all__ = [
     "extract_domain",
     "extract_mentions",
     "extract_quote_target",
+    "interaction_policy",
+    "is_quote_revocation_marker",
     "Follower",
     "FollowPolicy",
     "FollowRequest",
@@ -153,6 +164,7 @@ __all__ = [
     "property_value_attachment",
     "PUBLIC_QUOTE_POLICY",
     "PUBLIC_URIS",
+    "QUOTE_POLICIES",
     "RateLimiter",
     "RateLimitError",
     "RedisDocumentStore",
@@ -164,6 +176,8 @@ __all__ = [
     "RenderedContent",
     "resolve_actor_inbox",
     "resolve_actor_url",
+    "quote_authorization_id",
+    "quote_revocation_marker",
     "set_object_content",
     "set_quote_target",
     "SignatureVerificationError",

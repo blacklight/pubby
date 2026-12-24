@@ -15,6 +15,7 @@ from ...._model import (
     InteractionType,
 )
 from ..._base import ActivityPubStorage
+from ....quotes import quote_revocation_marker
 from ._model import (
     DbActivity,
     DbActorCache,
@@ -22,6 +23,7 @@ from ._model import (
     DbFollowRequest,
     DbInteraction,
     DbInteractionMention,
+    DbQuoteRevocation,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,10 @@ class DbActivityPubStorage(ActivityPubStorage):
     :param follow_request_model: Optional model inheriting from
         DbFollowRequest. Required for pending follow requests
         (manual follower approval).
+    :param quote_revocation_model: Optional model inheriting from
+        DbQuoteRevocation. Required for quote revocation (FEP-044f):
+        without it, ``mark_quote_revoked`` raises ``NotImplementedError``
+        and a revoked quote could be approved again.
     :param session_factory: SQLAlchemy session factory.
     """
 
@@ -100,6 +106,7 @@ class DbActivityPubStorage(ActivityPubStorage):
         actor_cache_model: type[DbActorCache],
         interaction_mention_model: type[DbInteractionMention] | None = None,
         follow_request_model: type[DbFollowRequest] | None = None,
+        quote_revocation_model: type[DbQuoteRevocation] | None = None,
         session_factory: Callable[[], Session],
         **__,
     ):
@@ -111,6 +118,7 @@ class DbActivityPubStorage(ActivityPubStorage):
         self.actor_cache_model = actor_cache_model
         self.interaction_mention_model = interaction_mention_model
         self.follow_request_model = follow_request_model
+        self.quote_revocation_model = quote_revocation_model
 
     # ---------- Followers ----------
 
@@ -649,6 +657,8 @@ class DbActivityPubStorage(ActivityPubStorage):
         self.store_activity(authorization_id, authorization_data)
 
     def get_quote_authorization(self, authorization_id: str) -> dict | None:
+        if self.is_quote_revoked(authorization_id):
+            return None
         session = self.session_factory()
         try:
             row = (
@@ -659,5 +669,93 @@ class DbActivityPubStorage(ActivityPubStorage):
             if row is None:
                 return None
             return dict(row.activity_data)
+        finally:
+            session.close()
+
+    def delete_quote_authorization(self, authorization_id: str) -> bool:
+        session = self.session_factory()
+        try:
+            deleted = (
+                session.query(self.activity_model)
+                .filter(self.activity_model.activity_id == authorization_id)
+                .delete()
+            )
+            session.commit()
+            return deleted > 0
+        finally:
+            session.close()
+
+    def mark_quote_revoked(self, authorization_id: str) -> bool:
+        if self.quote_revocation_model is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} does not track quote revocations; "
+                "pass quote_revocation_model"
+            )
+        session = self.session_factory()
+        try:
+            stored = (
+                session.query(self.activity_model)
+                .filter(self.activity_model.activity_id == authorization_id)
+                .one_or_none()
+            )
+            marker = (
+                session.query(self.quote_revocation_model)
+                .filter(
+                    self.quote_revocation_model.authorization_id == authorization_id
+                )
+                .one_or_none()
+            )
+            if stored is None and marker is None:
+                return False
+            if marker is None:
+                session.add(
+                    self.quote_revocation_model(
+                        authorization_id=authorization_id,
+                        authorization_data=quote_revocation_marker(authorization_id),
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            if stored is not None:
+                session.delete(stored)
+            # One transaction: a failed marker write must not leave the
+            # authorization deleted but the revocation unrecorded.
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def is_quote_revoked(self, authorization_id: str) -> bool:
+        if self.quote_revocation_model is None:
+            return False
+        session = self.session_factory()
+        try:
+            return (
+                session.query(self.quote_revocation_model)
+                .filter(
+                    self.quote_revocation_model.authorization_id == authorization_id
+                )
+                .one_or_none()
+                is not None
+            )
+        finally:
+            session.close()
+
+    def clear_quote_revoked(self, authorization_id: str) -> bool:
+        if self.quote_revocation_model is None:
+            return False
+        session = self.session_factory()
+        try:
+            deleted = (
+                session.query(self.quote_revocation_model)
+                .filter(
+                    self.quote_revocation_model.authorization_id == authorization_id
+                )
+                .delete()
+            )
+            session.commit()
+            return deleted > 0
         finally:
             session.close()

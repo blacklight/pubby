@@ -29,6 +29,7 @@ use crate::error::{ActivityPubError, Result};
 use crate::model::{
     parse_dt, FollowRequest, Follower, Interaction, InteractionStatus, InteractionType,
 };
+use crate::quotes::{is_quote_revocation_marker, quote_revocation_marker};
 
 use super::ActivityPubStorage;
 
@@ -945,10 +946,65 @@ impl ActivityPubStorage for FileActivityPubStorage {
         authorization_data: &Value,
     ) -> Result<()> {
         let path = self.quote_auth_path(authorization_id);
-        self.write_json(&path, authorization_data)
+        // Hold the path lock across the check and the write: a redelivered
+        // approval must not overwrite a revocation tombstone recorded
+        // while the request was in flight. Without the lock, a concurrent
+        // `mark_quote_revoked` could land between the check and the write
+        // and be overwritten (review-06 W1).
+        let _guard = self
+            .lock_for(&path)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if is_quote_revocation_marker(self.read_json_locked(&path)?.as_ref()) {
+            return Ok(());
+        }
+        self.write_json_locked(&path, authorization_data)
     }
 
     fn get_quote_authorization(&self, authorization_id: &str) -> Result<Option<Value>> {
-        self.read_json(&self.quote_auth_path(authorization_id))
+        let doc = self.read_json(&self.quote_auth_path(authorization_id))?;
+        if is_quote_revocation_marker(doc.as_ref()) {
+            return Ok(None);
+        }
+        Ok(doc)
+    }
+
+    fn delete_quote_authorization(&self, authorization_id: &str) -> Result<bool> {
+        let path = self.quote_auth_path(authorization_id);
+        if !path.exists() {
+            return Ok(false);
+        }
+        if is_quote_revocation_marker(self.read_json(&path)?.as_ref()) {
+            return Ok(false);
+        }
+        std::fs::remove_file(&path)?;
+        Ok(true)
+    }
+
+    fn mark_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let path = self.quote_auth_path(authorization_id);
+        let existing = self.read_json(&path)?;
+        let Some(existing) = existing else {
+            return Ok(false);
+        };
+        if !is_quote_revocation_marker(Some(&existing)) {
+            self.write_json(&path, &quote_revocation_marker(authorization_id))?;
+        }
+        Ok(true)
+    }
+
+    fn is_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let doc = self.read_json(&self.quote_auth_path(authorization_id))?;
+        Ok(is_quote_revocation_marker(doc.as_ref()))
+    }
+
+    fn clear_quote_revoked(&self, authorization_id: &str) -> Result<bool> {
+        let path = self.quote_auth_path(authorization_id);
+        let doc = self.read_json(&path)?;
+        if !is_quote_revocation_marker(doc.as_ref()) {
+            return Ok(false);
+        }
+        std::fs::remove_file(&path)?;
+        Ok(true)
     }
 }
