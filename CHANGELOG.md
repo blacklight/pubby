@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- `rust`: Implement `FromStr` alongside `TryFrom` for the string enums,
+  satisfying clippy 1.101's `try_from_instead_of_from_str` lint without
+  breaking the existing `try_from` API
+  ([`8a30817`](https://git.platypush.tech/blacklight/pubby/commit/8a308172a871267bae3ad458e9aacaa035361726)).
+
 ## 0.7.9
 
 ### Fixed
