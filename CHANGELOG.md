@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.7.9
 
 ### Fixed
 - `tests`: Regenerate the parity fixture's LD-signature proofs with a
