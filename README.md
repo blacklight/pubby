@@ -1499,6 +1499,36 @@ mentioned list for `mentioned`, are enforced in the `quote_policy`
 callback. Neither policy advertises `Public`. The policy is advisory per
 FEP-044f — it MUST NOT be used to verify whether a quote post is valid.
 
+`pubby.reply_interaction_policy` builds the `canReply` sub-policy with
+the same signature and the same five-level vocabulary — replies have no
+FEP-044f equivalent, so this follows GoToSocial's `interactionPolicy.canReply`
+shape, which Bonfire and Catodon also emit:
+
+```python
+from pubby import interaction_policy, reply_interaction_policy
+
+policy = interaction_policy("followers", author_id="https://example.com/ap/actor")
+obj["interactionPolicy"] = {
+    **policy,
+    "canReply": reply_interaction_policy(
+        "followers",
+        author_id="https://example.com/ap/actor",
+        followers_uri="https://example.com/ap/actor/followers",
+    )["canReply"],
+}
+```
+
+The wire mapping is identical to `canQuote`: `anyone` advertises
+`automaticApproval: [Public]`; `followers` advertises the author's
+followers collection (falling back to the author id when the collection
+URI is unknown); `nobody` and `local` advertise
+`automaticApproval: [author_id]`; `mentioned` advertises
+`automaticApproval: [author_id, *mentioned_ids]`. Advertisement is
+advisory — a reply is a plain `Create` activity, so the application
+enforces the policy on inbound replies itself: Pubby adds no hook for
+replies, and same-domain restriction for `local` is the receiving
+application's job.
+
 #### QuoteAuthorization (FEP-044f)
 
 Advertising `interactionPolicy.canQuote` is **advisory only**. Mastodon

@@ -49,6 +49,26 @@ FEP_044F_CONTEXT: List[Any] = [
 QUOTE_POLICIES = ("anyone", "followers", "local", "mentioned", "nobody")
 
 
+def _automatic_approval(
+    policy: str,
+    author_id: str,
+    followers_uri: Optional[str] = None,
+    mentioned_ids: Optional[Iterable[str]] = None,
+) -> List[str]:
+    """
+    Automatic-approval URIs shared by the ``canQuote`` and ``canReply``
+    builders — the two sub-policies map the same five-level vocabulary
+    to the same wire URIs, so they must not drift apart.
+    """
+    if policy == "anyone":
+        return [AS_PUBLIC]
+    if policy == "followers":
+        return [followers_uri if followers_uri else author_id]
+    if policy == "mentioned":
+        return list(dict.fromkeys([author_id, *(mentioned_ids or ())]))
+    return [author_id]
+
+
 def interaction_policy(
     policy: str,
     author_id: str,
@@ -84,17 +104,64 @@ def interaction_policy(
     """
     if policy not in QUOTE_POLICIES:
         raise ValueError(
-            f"Unknown quote policy {policy!r}; expected one of {QUOTE_POLICIES}"
+            f"Unknown interaction policy {policy!r}; expected one of {QUOTE_POLICIES}"
         )
-    if policy == "anyone":
-        automatic = [AS_PUBLIC]
-    elif policy == "followers":
-        automatic = [followers_uri if followers_uri else author_id]
-    elif policy == "mentioned":
-        automatic = list(dict.fromkeys([author_id, *(mentioned_ids or ())]))
-    else:
-        automatic = [author_id]
-    return {"canQuote": {"automaticApproval": automatic, "manualApproval": []}}
+    return {
+        "canQuote": {
+            "automaticApproval": _automatic_approval(
+                policy, author_id, followers_uri, mentioned_ids
+            ),
+            "manualApproval": [],
+        }
+    }
+
+
+def reply_interaction_policy(
+    policy: str,
+    author_id: str,
+    followers_uri: Optional[str] = None,
+    mentioned_ids: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Build the ``interactionPolicy`` ``canReply`` sub-policy for one of
+    the five quote-policy levels.
+
+    Replies have no FEP-044f equivalent — the FEP covers only
+    ``canQuote`` — so this follows GoToSocial's ``canReply`` vocabulary,
+    which Bonfire and Catodon also emit. Advertisement is advisory: a
+    reply is a plain ``Create`` activity, and the receiving application
+    decides whether to store it.
+
+    - ``anyone`` advertises ``as:Public``.
+    - ``followers`` advertises the author's followers collection, falling
+      back to the author when that URI is unknown.
+    - ``mentioned`` pre-approves the author and each mentioned actor. No
+      manual approval is advertised: the SDK has no review queue.
+    - ``local`` and ``nobody`` pre-approve only the author. Same-domain
+      restriction for ``local`` is enforced by the receiving application,
+      not advertised.
+
+    :param policy: One of :data:`QUOTE_POLICIES`.
+    :param author_id: The actor ID (URL) of the replied-to object's author.
+    :param followers_uri: The author's followers collection URL, used
+        only by the ``followers`` policy.
+    :param mentioned_ids: Actor IDs mentioned by the replied-to object,
+        used only by the ``mentioned`` policy.
+    :return: The ``canReply`` sub-policy as a JSON-LD dictionary.
+    :raises ValueError: If ``policy`` is not in :data:`QUOTE_POLICIES`.
+    """
+    if policy not in QUOTE_POLICIES:
+        raise ValueError(
+            f"Unknown interaction policy {policy!r}; expected one of {QUOTE_POLICIES}"
+        )
+    return {
+        "canReply": {
+            "automaticApproval": _automatic_approval(
+                policy, author_id, followers_uri, mentioned_ids
+            ),
+            "manualApproval": [],
+        }
+    }
 
 
 #: FEP-044f ``interactionPolicy`` value allowing anyone to quote without
@@ -197,5 +264,6 @@ __all__ = [
     "interaction_policy",
     "is_quote_revocation_marker",
     "quote_revocation_marker",
+    "reply_interaction_policy",
     "set_quote_target",
 ]

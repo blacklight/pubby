@@ -87,6 +87,7 @@ from .quotes import (
     interaction_policy,
     is_quote_revocation_marker,
     quote_revocation_marker,
+    reply_interaction_policy,
     set_quote_target,
 )
 from .storage import ActivityPubStorage
@@ -137,6 +138,7 @@ __all__ = [
     "extract_mentions",
     "extract_quote_target",
     "interaction_policy",
+    "reply_interaction_policy",
     "is_quote_revocation_marker",
     "Follower",
     "FollowPolicy",

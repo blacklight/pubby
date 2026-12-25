@@ -65,8 +65,8 @@ pub use model::{
 pub use moderation::{extract_domain, is_domain_blocked, normalize_domain};
 pub use quotes::{
     allow_public_quotes, extract_quote_target, interaction_policy, is_quote_revocation_marker,
-    quote_revocation_marker, set_quote_target, QuotePolicy, PUBLIC_QUOTE_POLICY, QUOTE_FIELD_KEYS,
-    QUOTE_POLICIES,
+    quote_revocation_marker, reply_interaction_policy, set_quote_target, QuotePolicy,
+    PUBLIC_QUOTE_POLICY, QUOTE_FIELD_KEYS, QUOTE_POLICIES,
 };
 pub use rate_limit::RateLimiter;
 pub use storage::ActivityPubStorage;

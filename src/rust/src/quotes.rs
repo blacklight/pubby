@@ -132,6 +132,34 @@ impl std::str::FromStr for QuotePolicy {
     }
 }
 
+/// Automatic-approval URIs shared by the `canQuote` and `canReply`
+/// builders — the two sub-policies map the same five-level vocabulary
+/// to the same wire URIs, so they must not drift apart. Mirrors
+/// `pubby.quotes._automatic_approval`.
+fn automatic_approval<'a>(
+    policy: QuotePolicy,
+    author_id: &'a str,
+    followers_uri: Option<&'a str>,
+    mentioned_ids: &[&'a str],
+) -> Vec<&'a str> {
+    match policy {
+        QuotePolicy::Anyone => vec![AS_PUBLIC],
+        QuotePolicy::Followers => {
+            vec![followers_uri.filter(|s| !s.is_empty()).unwrap_or(author_id)]
+        }
+        QuotePolicy::Mentioned => {
+            let mut ids = vec![author_id];
+            for id in mentioned_ids {
+                if !ids.contains(id) {
+                    ids.push(id);
+                }
+            }
+            ids
+        }
+        QuotePolicy::Local | QuotePolicy::Nobody => vec![author_id],
+    }
+}
+
 /// Build the FEP-044f `interactionPolicy.canQuote` sub-policy for
 /// `policy`.
 ///
@@ -151,24 +179,33 @@ pub fn interaction_policy(
     followers_uri: Option<&str>,
     mentioned_ids: &[&str],
 ) -> Value {
-    let automatic: Vec<&str> = match policy {
-        QuotePolicy::Anyone => vec![AS_PUBLIC],
-        QuotePolicy::Followers => {
-            vec![followers_uri.filter(|s| !s.is_empty()).unwrap_or(author_id)]
-        }
-        QuotePolicy::Mentioned => {
-            let mut ids = vec![author_id];
-            for id in mentioned_ids {
-                if !ids.contains(id) {
-                    ids.push(id);
-                }
-            }
-            ids
-        }
-        QuotePolicy::Local | QuotePolicy::Nobody => vec![author_id],
-    };
+    let automatic = automatic_approval(policy, author_id, followers_uri, mentioned_ids);
     json!({
         "canQuote": {
+            "automaticApproval": automatic,
+            "manualApproval": [],
+        }
+    })
+}
+
+/// Build the `interactionPolicy.canReply` sub-policy for `policy`.
+///
+/// Replies have no FEP-044f equivalent — the FEP covers only `canQuote`
+/// — so this follows GoToSocial's `canReply` vocabulary, which Bonfire
+/// and Catodon also emit. Advertisement is advisory: a reply is a plain
+/// `Create` activity, and the receiving application decides whether to
+/// store it. The wire mapping is identical to
+/// [`interaction_policy`] (mirrors
+/// `pubby.quotes.reply_interaction_policy`).
+pub fn reply_interaction_policy(
+    policy: QuotePolicy,
+    author_id: &str,
+    followers_uri: Option<&str>,
+    mentioned_ids: &[&str],
+) -> Value {
+    let automatic = automatic_approval(policy, author_id, followers_uri, mentioned_ids);
+    json!({
+        "canReply": {
             "automaticApproval": automatic,
             "manualApproval": [],
         }
@@ -350,5 +387,115 @@ mod tests {
         let mut obj = json!({"id": "https://a.example/ap/objects/1"});
         allow_public_quotes(&mut obj);
         assert_eq!(obj["interactionPolicy"], *PUBLIC_QUOTE_POLICY);
+    }
+
+    #[test]
+    fn reply_anyone_advertises_public() {
+        assert_eq!(
+            reply_interaction_policy(QuotePolicy::Anyone, AUTHOR, None, &[]),
+            json!({
+                "canReply": {
+                    "automaticApproval": [AS_PUBLIC],
+                    "manualApproval": [],
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn reply_followers_uses_the_followers_collection() {
+        assert_eq!(
+            reply_interaction_policy(QuotePolicy::Followers, AUTHOR, Some(FOLLOWERS), &[]),
+            json!({
+                "canReply": {
+                    "automaticApproval": [FOLLOWERS],
+                    "manualApproval": [],
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn reply_followers_falls_back_to_the_author_without_collection() {
+        assert_eq!(
+            reply_interaction_policy(QuotePolicy::Followers, AUTHOR, None, &[]),
+            json!({
+                "canReply": {
+                    "automaticApproval": [AUTHOR],
+                    "manualApproval": [],
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn reply_mentioned_preapproves_the_author_and_each_mentioned_actor() {
+        const MENTIONED: &str = "https://b.example/users/x";
+        assert_eq!(
+            reply_interaction_policy(QuotePolicy::Mentioned, AUTHOR, None, &[MENTIONED, AUTHOR]),
+            json!({
+                "canReply": {
+                    "automaticApproval": [AUTHOR, MENTIONED],
+                    "manualApproval": [],
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn reply_local_and_nobody_preapprove_the_author_only() {
+        for policy in [QuotePolicy::Local, QuotePolicy::Nobody] {
+            assert_eq!(
+                reply_interaction_policy(policy, AUTHOR, Some(FOLLOWERS), &[]),
+                json!({
+                    "canReply": {
+                        "automaticApproval": [AUTHOR],
+                        "manualApproval": [],
+                    }
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn reply_mapping_matches_canquote_for_every_policy() {
+        for policy in QuotePolicy::variants() {
+            assert_eq!(
+                reply_interaction_policy(
+                    *policy,
+                    AUTHOR,
+                    Some(FOLLOWERS),
+                    &["https://b.example/users/x"]
+                )["canReply"]["automaticApproval"],
+                interaction_policy(
+                    *policy,
+                    AUTHOR,
+                    Some(FOLLOWERS),
+                    &["https://b.example/users/x"]
+                )["canQuote"]["automaticApproval"],
+            );
+        }
+    }
+
+    #[test]
+    fn interaction_policy_output_is_unchanged() {
+        assert_eq!(
+            interaction_policy(QuotePolicy::Followers, AUTHOR, Some(FOLLOWERS), &[]),
+            json!({
+                "canQuote": {
+                    "automaticApproval": [FOLLOWERS],
+                    "manualApproval": [],
+                }
+            })
+        );
+        assert_eq!(
+            interaction_policy(QuotePolicy::Mentioned, AUTHOR, None, &[AUTHOR]),
+            json!({
+                "canQuote": {
+                    "automaticApproval": [AUTHOR],
+                    "manualApproval": [],
+                }
+            })
+        );
     }
 }

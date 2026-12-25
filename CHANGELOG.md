@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `quotes`: `reply_interaction_policy()` builds the
+  `interactionPolicy.canReply` sub-policy (GoToSocial's reply vocabulary,
+  which Bonfire and Catodon also emit) for the same five policy levels
+  as `interaction_policy()`, with the same URI mapping. Replies are
+  plain `Create` activities with no FEP-044f handshake, so advertisement
+  is advisory and enforcement is the application's job. Available in
+  both the Python and Rust (`pubby-sdk`) SDKs.
+
 ## 0.7.10
 
 ### Fixed
