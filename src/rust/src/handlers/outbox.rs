@@ -229,6 +229,39 @@ pub fn build_announce_activity(
     })
 }
 
+/// Build a `Follow` activity subscribing to a remote actor, collection
+/// or relay.
+///
+/// `object_id` is usually a remote actor URI; it may also be a
+/// collection URI (Tier-A collection follows) or the Public
+/// pseudo-collection URI — the Mastodon-style relay subscription
+/// (FEP-ae0c), POSTed to the relay's inbox with `object` set to the
+/// Public URI. When `to` is `None` it defaults to `[object_id]` (the
+/// followed actor, also the LitePub relay form's addressing); pass an
+/// empty `to` for the Mastodon relay form, whose example Follow carries
+/// no addressing. Addressing is always a list, even for a single URI
+/// (FEP-ae0c).
+pub fn build_follow_activity(
+    actor_id: &str,
+    object_id: &str,
+    to: Option<Vec<String>>,
+    cc: Option<Vec<String>>,
+    activity_id: Option<&str>,
+    published: Option<&Value>,
+    context: Option<&Value>,
+) -> Value {
+    json!({
+        "@context": context.cloned().unwrap_or_else(ap_context),
+        "id": activity_id.map(String::from).unwrap_or_else(|| new_activity_id(actor_id)),
+        "type": "Follow",
+        "actor": actor_id,
+        "published": format_published(published),
+        "object": object_id,
+        "to": to.unwrap_or_else(|| vec![object_id.to_string()]),
+        "cc": cc.unwrap_or_default(),
+    })
+}
+
 /// Build an `Announce` activity wrapping a full inner object or
 /// activity — e.g. the FEP-1b12 group-federation form
 /// `Announce{Create{Page}}` — preserving the inner payload verbatim.
@@ -666,6 +699,27 @@ impl OutboxProcessor {
             } else {
                 vec![self.followers_collection_url.clone()]
             }),
+            activity_id,
+            published,
+            None,
+        )
+    }
+
+    /// Build a `Follow` activity subscribing to a remote actor,
+    /// collection or relay (FEP-ae0c). `to` defaults to the followed
+    /// URI; pass an empty vec for the Mastodon relay form.
+    pub fn build_follow_activity(
+        &self,
+        object_url: &str,
+        to: Option<Vec<String>>,
+        activity_id: Option<&str>,
+        published: Option<&Value>,
+    ) -> Value {
+        build_follow_activity(
+            &self.actor_id,
+            object_url,
+            to,
+            None,
             activity_id,
             published,
             None,

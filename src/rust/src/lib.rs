@@ -49,7 +49,7 @@ pub use handlers::discovery::{build_host_meta, build_host_meta_xrd, NodeInfoStat
 pub use handlers::inbox::ActivityDisposition;
 pub use handlers::outbox::{
     build_announce_activity, build_announce_activity_nested, build_delete_activity,
-    build_dislike_activity, build_like_activity, build_quote_authorization,
+    build_dislike_activity, build_follow_activity, build_like_activity, build_quote_authorization,
     build_quote_reject_activity, build_quote_request_activity, build_quote_revoke_activity,
     build_undo_activity, build_update_activity, collect_inboxes, deliver_activity,
     quote_authorization_id, DeliveryOutcome,

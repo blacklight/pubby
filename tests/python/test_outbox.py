@@ -16,6 +16,7 @@ from pubby.handlers._outbox import (
     build_announce_activity_nested,
     build_delete_activity,
     build_dislike_activity,
+    build_follow_activity,
     build_like_activity,
     build_undo_activity,
     build_update_activity,
@@ -1622,3 +1623,62 @@ class TestBuildAnnounceActivityNested:
         assert activity["type"] == "Announce"
         assert activity["object"]["type"] == "Create"
         assert "https://blog.example.com/ap/followers" in activity["cc"]
+
+
+class TestBuildFollowActivity:
+    def test_module_defaults_address_the_object(self):
+        activity = build_follow_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id="https://remote.example.com/users/alice",
+        )
+        assert activity["type"] == "Follow"
+        assert activity["actor"] == "https://blog.example.com/ap/actor"
+        assert activity["object"] == "https://remote.example.com/users/alice"
+        assert activity["to"] == ["https://remote.example.com/users/alice"]
+        assert activity["cc"] == []
+        assert "published" in activity
+        assert activity["id"].startswith(
+            "https://blog.example.com/ap/actor/activities/"
+        )
+
+    def test_module_explicit_id_and_published(self):
+        ts = datetime(2025, 3, 14, 12, 0, 0, tzinfo=timezone.utc)
+        activity = build_follow_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id="https://remote.example.com/users/alice",
+            activity_id="https://blog.example.com/activities/follow-1",
+            published=ts,
+        )
+        assert activity["id"] == "https://blog.example.com/activities/follow-1"
+        assert activity["published"] == ts.isoformat()
+
+    def test_module_relay_public_object(self):
+        """The Mastodon-style relay subscription (FEP-ae0c): Follow with
+        object = the Public URI and no addressing."""
+        activity = build_follow_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id=AS_PUBLIC,
+            to=[],
+        )
+        assert activity["type"] == "Follow"
+        assert activity["object"] == AS_PUBLIC
+        assert activity["to"] == []
+        assert activity["cc"] == []
+
+    def test_module_addressing_is_always_a_list(self):
+        """FEP-ae0c: addressing properties MUST be in a list even for a
+        single URI."""
+        activity = build_follow_activity(
+            actor_id="https://blog.example.com/ap/actor",
+            object_id="https://relay.example/actor",
+        )
+        assert isinstance(activity["to"], list)
+        assert isinstance(activity["cc"], list)
+
+    def test_processor_method(self, outbox_processor):
+        activity = outbox_processor.build_follow_activity(
+            "https://remote.example.com/users/alice"
+        )
+        assert activity["type"] == "Follow"
+        assert activity["to"] == ["https://remote.example.com/users/alice"]
+        assert activity["cc"] == []

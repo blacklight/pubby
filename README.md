@@ -1867,6 +1867,7 @@ Available builders on `handler.outbox`:
 | `build_delete_activity(object_id)` | `Delete` activity dict wrapping a `Tombstone` |
 | `build_like_activity(object_url, *, activity_id=None, published=None)` | `Like` activity dict |
 | `build_dislike_activity(object_url, *, activity_id=None, published=None)` | `Dislike` activity dict (Threadiverse downvote) |
+| `build_follow_activity(object_url, *, to=None, activity_id=None, published=None)` | `Follow` activity dict (actor, collection or relay subscription — FEP-ae0c) |
 | `build_announce_activity(object_url, *, activity_id=None, published=None)` | `Announce` (boost) activity dict |
 | `build_announce_activity_nested(object, *, to=None, cc=None, activity_id=None, published=None)` | `Announce` activity dict wrapping a full inner object/activity verbatim (FEP-1b12 `Announce{Create{Page}}`) |
 | `build_undo_activity(inner_activity)` | `Undo` activity dict wrapping any activity |
@@ -1875,6 +1876,16 @@ Available builders on `handler.outbox`:
 
 `build_undo_activity` is intentionally generic — it works for
 `Undo Like`, `Undo Announce`, `Undo Follow`, etc.
+
+`build_follow_activity` builds the outbound `Follow` for actor follows,
+Tier-A collection follows and relay subscriptions (FEP-ae0c): the
+`object` may be a remote actor URI, a collection URI, or the Public
+pseudo-collection URI (`https://www.w3.org/ns/activitystreams#Public`)
+— the Mastodon-style relay subscription, POSTed to the relay's inbox.
+`to` defaults to the followed URI (the LitePub relay form's
+addressing); pass `to=[]` for the Mastodon relay form, whose example
+Follow carries no addressing. Undo the subscription with
+`build_undo_activity(follow)` before publishing.
 
 `build_quote_request_activity` addresses the request to
 `target_actor_id` — the quoted object's author — so `publish_activity`
@@ -1893,6 +1904,7 @@ from pubby import (
     build_announce_activity_nested,
     build_delete_activity,
     build_dislike_activity,
+    build_follow_activity,
     build_like_activity,
     build_quote_authorization,
     build_quote_request_activity,
@@ -1916,6 +1928,15 @@ undo = build_undo_activity(like, actor_id="https://example.com/ap/actor")
 dislike = build_dislike_activity(
     actor_id="https://example.com/ap/actor",
     object_id="https://lemmy.example/post/42",
+)
+
+# Subscribe to a Mastodon-style relay (FEP-ae0c): Follow the Public
+# pseudo-collection, POSTed to the relay's inbox; undo with
+# build_undo_activity(follow, actor_id=...)
+relay_follow = build_follow_activity(
+    actor_id="https://example.com/ap/actor",
+    object_id="https://www.w3.org/ns/activitystreams#Public",
+    to=[],
 )
 
 # Announce a whole inner activity — the FEP-1b12 group-federation form

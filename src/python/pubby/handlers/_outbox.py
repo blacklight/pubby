@@ -345,6 +345,62 @@ def build_dislike_activity(
     }
 
 
+def build_follow_activity(
+    actor_id: str,
+    object_id: str,
+    *,
+    to: list[str] | None = None,
+    cc: list[str] | None = None,
+    activity_id: str | None = None,
+    published: datetime | str | None = None,
+    context: Any = AP_CONTEXT,
+) -> dict:
+    """
+    Build a Follow activity subscribing to a remote actor or collection.
+
+    ``object_id`` is usually a remote actor URI. It may also be a
+    collection URI (Tier-A collection follows) or the Public
+    pseudo-collection URI — the Mastodon-style relay subscription
+    (FEP-ae0c), POSTed to the relay's inbox with
+    ``object = https://www.w3.org/ns/activitystreams#Public``.
+
+    When ``to`` is omitted it defaults to ``[object_id]`` — the followed
+    actor, which is also the LitePub relay form's addressing. For the
+    Mastodon relay form pass ``to=[]`` explicitly: the FEP-ae0c example
+    Follow carries no addressing. Addressing is always a list, even for
+    a single URI (FEP-ae0c).
+
+    :param actor_id: The actor ID (URL) performing the Follow.
+    :param object_id: The URI being followed.
+    :param to: Optional explicit ``to`` recipients. Defaults to the
+        followed URI.
+    :param cc: Optional explicit ``cc`` recipients. Defaults to empty.
+    :param activity_id: Optional explicit activity ID. If not provided, a
+        new unique ID is generated under ``actor_id``.
+    :param published: Optional publication timestamp. A ``datetime`` is
+        converted with ``.isoformat()``; a ``str`` is used as-is;
+        ``None`` defaults to the current UTC time.
+    :param context: Optional JSON-LD ``@context`` value. Defaults to
+        ``AP_CONTEXT``.
+    :return: The activity as a JSON-LD dictionary.
+    """
+    if to is None:
+        to = [object_id]
+    if cc is None:
+        cc = []
+
+    return {
+        "@context": context,
+        "id": activity_id or _new_activity_id(actor_id),
+        "type": "Follow",
+        "actor": actor_id,
+        "published": _format_published(published),
+        "object": object_id,
+        "to": to,
+        "cc": cc,
+    }
+
+
 def build_announce_activity_nested(
     actor_id: str,
     object: dict,
@@ -963,6 +1019,36 @@ class OutboxProcessor:
             actor_id=self.actor_id,
             object_id=object_url,
             cc=[self.followers_collection_url] if self.followers_collection_url else [],
+            activity_id=activity_id,
+            published=published,
+        )
+
+    def build_follow_activity(
+        self,
+        object_url: str,
+        *,
+        to: list[str] | None = None,
+        activity_id: str | None = None,
+        published: datetime | str | None = None,
+    ) -> dict:
+        """
+        Build a Follow activity subscribing to a remote actor,
+        collection or relay (FEP-ae0c).
+
+        :param object_url: The URI to follow — an actor, a collection,
+            or the Public pseudo-collection URI for a Mastodon-style
+            relay subscription.
+        :param to: Optional explicit ``to`` recipients. Defaults to the
+            followed URI; pass ``[]`` for the Mastodon relay form.
+        :param activity_id: Optional explicit activity ID. If not provided,
+            a new unique ID is generated.
+        :param published: Optional publication timestamp. Defaults to now.
+        :return: The activity as a JSON-LD dictionary.
+        """
+        return build_follow_activity(
+            actor_id=self.actor_id,
+            object_id=object_url,
+            to=to,
             activity_id=activity_id,
             published=published,
         )

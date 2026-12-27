@@ -1,0 +1,47 @@
+{
+  "kind": "build_activity",
+  "description": "build_follow_activity: outbound Follow for actor follows and relay subscriptions (FEP-ae0c). The @context key is stripped before comparison.",
+  "cases": [
+    {
+      "name": "follow defaults address the object",
+      "builder": "build_follow_activity",
+      "args": {
+        "actor_id": "https://blog.example.com/ap/actor",
+        "object_id": "https://remote.example.com/users/alice",
+        "activity_id": "https://blog.example.com/activities/follow-1",
+        "published": "2025-03-14T12:00:00+00:00"
+      },
+      "expected": {
+        "id": "https://blog.example.com/activities/follow-1",
+        "type": "Follow",
+        "actor": "https://blog.example.com/ap/actor",
+        "published": "2025-03-14T12:00:00+00:00",
+        "object": "https://remote.example.com/users/alice",
+        "to": [
+          "https://remote.example.com/users/alice"
+        ],
+        "cc": []
+      }
+    },
+    {
+      "name": "follow the Public URI (Mastodon relay subscription)",
+      "builder": "build_follow_activity",
+      "args": {
+        "actor_id": "https://blog.example.com/ap/actor",
+        "object_id": "https://www.w3.org/ns/activitystreams#Public",
+        "to": [],
+        "activity_id": "https://blog.example.com/activities/follow-2",
+        "published": "2025-03-14T12:00:01+00:00"
+      },
+      "expected": {
+        "id": "https://blog.example.com/activities/follow-2",
+        "type": "Follow",
+        "actor": "https://blog.example.com/ap/actor",
+        "published": "2025-03-14T12:00:01+00:00",
+        "object": "https://www.w3.org/ns/activitystreams#Public",
+        "to": [],
+        "cc": []
+      }
+    }
+  ]
+}

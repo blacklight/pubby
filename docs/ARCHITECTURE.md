@@ -469,10 +469,12 @@ Responsible for:
 1. **Building activities** — `build_create_activity()`,
    `build_update_activity()`, `build_delete_activity()`,
    `build_like_activity()`, `build_dislike_activity()`,
+   `build_follow_activity()`,
    `build_announce_activity()`, `build_announce_activity_nested()`,
    `build_undo_activity()`, `build_quote_request_activity()`.  These are
    thin wrappers around the module-level `build_like_activity()`,
-   `build_dislike_activity()`, `build_announce_activity()`,
+   `build_dislike_activity()`, `build_follow_activity()`,
+   `build_announce_activity()`,
    `build_announce_activity_nested()`, `build_delete_activity()`,
    `build_undo_activity()`, `build_update_activity()`, and
    `build_quote_request_activity()` helpers, which accept explicit
@@ -480,6 +482,11 @@ Responsible for:
    `build_announce_activity_nested()` embeds a full inner object or
    activity verbatim — the FEP-1b12 group-federation form
    `Announce{Create{Page}}`.
+   `build_follow_activity()` builds the outbound `Follow` for actor
+   follows, Tier-A collection follows and relay subscriptions
+   (FEP-ae0c): `object` may be an actor URI, a collection URI or the
+   Public pseudo-collection; `to` defaults to the followed URI, pass an
+   empty list for the Mastodon relay form.
    `build_update_activity()` takes a full object document, syncs its
    `to`/`cc` to the envelope's audience, and stamps `updated` on it.
    `build_quote_request_activity()` builds a FEP-044f `QuoteRequest`

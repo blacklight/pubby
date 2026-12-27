@@ -400,6 +400,35 @@ fn test_build_activities() {
     );
     assert_eq!(like["type"], "Like");
     assert_eq!(like["object"], "https://b.com/o/1");
+    let follow = build_follow_activity(
+        "https://a.com/ap/actor",
+        "https://b.com/users/alice",
+        None,
+        None,
+        Some("https://a.com/a/follow-1"),
+        None,
+        None,
+    );
+    assert_eq!(follow["type"], "Follow");
+    assert_eq!(follow["object"], "https://b.com/users/alice");
+    assert_eq!(follow["to"], json!(["https://b.com/users/alice"]));
+    assert_eq!(follow["cc"], json!([]));
+    // Mastodon-style relay subscription (FEP-ae0c): Public object, no
+    // addressing.
+    let relay_follow = build_follow_activity(
+        "https://a.com/ap/actor",
+        "https://www.w3.org/ns/activitystreams#Public",
+        Some(vec![]),
+        None,
+        Some("https://a.com/a/follow-2"),
+        None,
+        None,
+    );
+    assert_eq!(
+        relay_follow["object"],
+        "https://www.w3.org/ns/activitystreams#Public"
+    );
+    assert_eq!(relay_follow["to"], json!([]));
     let del = build_delete_activity(
         "https://a.com/ap/actor",
         "https://a.com/o/9",

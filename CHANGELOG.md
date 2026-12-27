@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `build_follow_activity()` builder (Python and Rust `pubby-sdk`,
+  module-level and on the outbox handler): builds the outbound `Follow`
+  for actor follows, Tier-A collection follows and relay subscriptions
+  (FEP-ae0c) — `object` may be a remote actor URI, a collection URI or
+  the Public pseudo-collection URI; `to` defaults to the followed URI,
+  pass an empty list for the Mastodon relay form. Undo a subscription
+  with the existing `build_undo_activity()`.
+
 ## 0.7.11
 
 ### Added

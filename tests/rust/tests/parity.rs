@@ -38,8 +38,8 @@ use pubby_sdk::crypto::load_private_key;
 use pubby_sdk::handlers::HandlerOptions;
 use pubby_sdk::storage::file::FileActivityPubStorage;
 use pubby_sdk::{
-    build_announce_activity_nested, build_dislike_activity, Activity, ActivityPubHandler, Actor,
-    ActorConfig, InteractionStatus, InteractionType, Object,
+    build_announce_activity_nested, build_dislike_activity, build_follow_activity, Activity,
+    ActivityPubHandler, Actor, ActorConfig, InteractionStatus, InteractionType, Object,
 };
 use serde_json::{json, Value};
 
@@ -188,6 +188,15 @@ fn run_case(kind: &str, case: &Value) -> Value {
                     None,
                 ),
                 "build_dislike_activity" => build_dislike_activity(
+                    actor_id,
+                    args["object_id"].as_str().unwrap(),
+                    to,
+                    cc,
+                    activity_id,
+                    published.as_ref(),
+                    None,
+                ),
+                "build_follow_activity" => build_follow_activity(
                     actor_id,
                     args["object_id"].as_str().unwrap(),
                     to,
